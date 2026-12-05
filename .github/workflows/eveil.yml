@@ -1,0 +1,22 @@
+# GitHub suspend les tâches programmées d'un dépôt public sans activité depuis 60 jours :
+# une petite mise à jour de ce fichier chaque mois garde la collecte et les rappels en marche.
+name: Maintien en activité
+on:
+  schedule:
+    - cron: '23 4 1 * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  eveil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          date -u +%Y-%m-%d > .derniere-activite
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .derniere-activite
+          git commit -m "Maintien en activité des tâches programmées" || exit 0
+          git push

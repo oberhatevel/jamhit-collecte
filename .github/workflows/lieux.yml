@@ -1,0 +1,64 @@
+# Lieux de musique de l'annuaire, chaque nuit : listes fournies (tools/data/*.json, ex. adhérents de la FEDELIMA),
+# collecte OpenStreetMap des départements les plus anciens (chacun refait tous les 25 jours, reprise après interruption),
+# puis relevé des adresses e-mail publiques sur les sites des lieux (par lots) ; groupes et musiciens de sources ouvertes
+# (Wikidata, MusicBrainz : tools/artistes.py, données publiques d'artiste seulement, ni e-mail ni téléphone).
+# Résultats envoyés à https://jamhit.fr/api/venues.php (jeton propre à la collecte : secret COLLECTE_TOKEN) ; rien dans le dépôt.
+name: Lieux de l'annuaire
+on:
+  schedule:
+    - cron: '47 1 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "tout, fichiers, osm, repetition, studios, emails, artistes, photos, photos-reprise (fiches sans photo cherchées de nouveau) ou panoramax (photos de rue des lieux)"
+        default: tout
+      depts:
+        description: "Départements à recollecter (ex. 44,85) ; vide = les plus anciens"
+        default: ''
+      minutes:
+        description: "Durée de la visite des sites (minutes)"
+        default: '45'
+permissions:
+  contents: read
+concurrency:
+  group: lieux${{ github.event.inputs.mode == 'panoramax' && '-panoramax' || '' }}   # photos de rue : table à part, en parallèle
+  cancel-in-progress: false
+jobs:
+  lieux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collecte
+        env:
+          COLLECTE_TOKEN: ${{ secrets.COLLECTE_TOKEN }}
+          MODE: ${{ github.event.inputs.mode || 'tout' }}
+          DEPTS: ${{ github.event.inputs.depts }}
+          MINUTES: ${{ github.event.inputs.minutes || '45' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+        run: |
+          export JAMHIT_TOKEN=$(printf '%s' "$COLLECTE_TOKEN" | tr -d '[:space:]')
+          if [ ${#JAMHIT_TOKEN} -lt 24 ]; then echo "::warning::Secret COLLECTE_TOKEN absent ou trop court (24 caractères au moins) : collecte impossible."; exit 0; fi
+          echo "::add-mask::$JAMHIT_TOKEN"
+          # jeton refusé par le serveur = arrêt immédiat avec un message clair
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://jamhit.fr/api/venues.php?a=stats&k=$JAMHIT_TOKEN")
+          if [ "$code" != 200 ]; then echo "::error::Jeton de la collecte refusé par jamhit.fr (HTTP $code) : vérifier que COLLECTE_TOKEN est identique dans les deux dépôts et que le site a été redéployé."; exit 1; fi
+          case "$MODE" in tout|fichiers) python3 tools/lieux.py fichiers || echo "::warning::import des listes en échec";; esac
+          case "$MODE" in tout|osm) python3 tools/lieux.py osm --minutes 100 ${DEPTS:+--depts "$DEPTS"} || echo "::warning::collecte OpenStreetMap interrompue (reprise au prochain passage)";; esac
+          case "$MODE" in tout|repetition) python3 tools/lieux.py repetition --minutes 25 ${DEPTS:+--depts "$DEPTS"} || echo "::warning::recherche des lieux de répétition interrompue";; esac
+          case "$MODE" in tout|studios) python3 tools/studios.py --minutes $([ "$MODE" = studios ] && echo "$MINUTES" || echo 30) || echo "::warning::agent des lieux de répétition interrompu (reprise au prochain passage)";; esac
+          case "$MODE" in tout|emails) python3 tools/lieux.py emails --minutes "$MINUTES" || echo "::warning::visite des sites interrompue";; esac
+          case "$MODE" in tout|artistes)
+            export JAMHIT_API=https://jamhit.fr/api/artists.php
+            python3 tools/artistes.py wikidata || echo "::warning::Wikidata indisponible"
+            python3 tools/artistes.py musicbrainz --minutes 25 || echo "::warning::MusicBrainz interrompu (reprise au prochain passage)"
+            python3 tools/artistes.py liens --minutes 20 || echo "::warning::liens des artistes interrompus"
+            python3 tools/artistes.py emails --minutes 20 || echo "::warning::visite des sites des groupes interrompue";;
+          esac
+          # photos libres de Wikimedia Commons (studios, salles, groupes) : durée = « minutes » quand le mode photos est lancé seul
+          case "$MODE" in tout) python3 tools/photos.py --minutes 30 || echo "::warning::recherche des photos interrompue"
+              python3 tools/panoramax.py --minutes 20 || echo "::warning::photos de rue (Panoramax) interrompues";;
+            panoramax) python3 tools/panoramax.py --minutes "$MINUTES" || echo "::warning::photos de rue (Panoramax) interrompues";;
+            photos) python3 tools/photos.py --minutes "$MINUTES" || echo "::warning::recherche des photos interrompue";;
+            photos-reprise) python3 tools/photos.py --reset --minutes "$MINUTES" || echo "::warning::recherche des photos interrompue";; esac

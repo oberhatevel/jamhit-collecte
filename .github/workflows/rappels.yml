@@ -1,0 +1,14 @@
+# Rappels automatiques de l'agenda (notifications push) : passage toutes les 30 minutes.
+# Le serveur n'envoie chaque rappel qu'une fois ; ce passage ne fait que réveiller api/cron.php.
+name: Rappels de l'agenda
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  rappels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: curl -fsS -m 90 https://jamhit.fr/api/cron.php
