@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "tout, fichiers, osm, repetition, studios, emails, artistes, photos, photos-reprise (fiches sans photo cherchées de nouveau) ou panoramax (photos de rue des lieux)"
+        description: "tout, fichiers, osm, repetition, studios, emails, artistes, photos, photos-reprise (fiches sans photo cherchées de nouveau), panoramax (photos de rue des lieux) ou liens (repérage de liens entrants)"
         default: tout
       depts:
         description: "Départements à recollecter (ex. 44,85) ; vide = les plus anciens"
@@ -62,3 +62,8 @@ jobs:
             panoramax) python3 tools/panoramax.py --minutes "$MINUTES" || echo "::warning::photos de rue (Panoramax) interrompues";;
             photos) python3 tools/photos.py --minutes "$MINUTES" || echo "::warning::recherche des photos interrompue";;
             photos-reprise) python3 tools/photos.py --reset --minutes "$MINUTES" || echo "::warning::recherche des photos interrompue";; esac
+          # liens entrants : pages où un lien vers JamHit serait utile, message préparé (envoyé seulement par l'administrateur)
+          case "$MODE" in tout) python3 tools/liens.py --minutes 20 || echo "::warning::repérage des liens interrompu"
+              python3 tools/liens.py --recheck || echo "::warning::revisite des pages contactées interrompue";;
+            liens) python3 tools/liens.py --minutes "$MINUTES" || echo "::warning::repérage des liens interrompu"
+              python3 tools/liens.py --recheck || true;; esac

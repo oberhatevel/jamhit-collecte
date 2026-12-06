@@ -2,7 +2,7 @@
 
 Tâches automatiques de [jamhit.fr](https://jamhit.fr), placées dans ce dépôt public (minutes GitHub Actions gratuites) :
 
-- **Lieux de l'annuaire** (`lieux.yml`, chaque nuit) : lieux de musique d'OpenStreetMap, listes fournies (`tools/data/`), lieux de répétition, groupes publics (Wikidata, MusicBrainz), photos libres (Wikimedia Commons, Panoramax), adresses publiées sur les sites des lieux. Les résultats sont envoyés directement au serveur de jamhit.fr : **aucune donnée n'est écrite dans ce dépôt**.
+- **Lieux de l'annuaire** (`lieux.yml`, chaque nuit) : lieux de musique d'OpenStreetMap, listes fournies (`tools/data/`), lieux de répétition, groupes publics (Wikidata, MusicBrainz), photos libres (Wikimedia Commons, Panoramax), adresses publiées sur les sites des lieux, et repérage de pages où un lien vers JamHit serait utile (message préparé, envoyé seulement après relecture dans l'administration). Les résultats sont envoyés directement au serveur de jamhit.fr : **aucune donnée n'est écrite dans ce dépôt**.
 - **Rappels de l'agenda** (`rappels.yml`, toutes les 30 minutes) : réveille `api/cron.php`.
 - **Maintien en activité** (`eveil.yml`, le 1er de chaque mois) : évite la suspension des tâches programmées après 60 jours sans activité.
 
