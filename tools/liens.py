@@ -17,7 +17,7 @@ par la tâche « Lieux de l'annuaire » du dépôt public jamhit-collecte, mode 
 5. Envoi au serveur (api/liens.php import) : un site = une fiche, jamais remplacée. RIEN n'est envoyé aux sites par cet
    agent : l'administrateur relit, corrige et envoie lui-même chaque message (admin.php?v=liens).
 Rien n'est écrit dans le dépôt. Clé GEMINI_API_KEY (secret GitHub), jeton JAMHIT_TOKEN (COLLECTE_TOKEN)."""
-import html as _h, json, os, re, sys, time, urllib.parse
+import urllib.error, html as _h, json, os, re, sys, time, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lieux as L
 import studios as S   # appel de Gemini, lecture du JSON des réponses
@@ -99,6 +99,17 @@ TITLE_RE = re.compile(r'<title[^>]*>(.*?)</title>', re.S | re.I)
 def page_text(page):
     return re.sub(r'\s+', ' ', _h.unescape(S.TAG_RE.sub(' ', page))).strip()
 
+def fetch_or_parent(url):
+    """Page proposée par la recherche ; adresse inventée (404 / 410) : on remonte le chemin jusqu'à l'accueil du site."""
+    p = urllib.parse.urlsplit(url); parts = [x for x in p.path.split('/') if x]
+    tries = [url] + [f'{p.scheme}://{p.netloc}/' + '/'.join(parts[:i]) + ('/' if i else '') for i in range(len(parts) - 1, -1, -1)]
+    for i, u in enumerate(dict.fromkeys(tries)):
+        try: return L.fetch_page(u)
+        except urllib.error.HTTPError as e:
+            if e.code not in (404, 410) or i >= 3: raise
+            time.sleep(1)
+    return None, url
+
 def best_email(emails):
     """Adresse générique d'abord (contact@, info@…), sinon la première ; (adresse, page) ou ('', '')."""
     for kind in ('generique', None):
@@ -141,7 +152,7 @@ def run(minutes=20):
             if not dom or dom in known or BAD_HOSTS.search('.' + dom + '.'): continue
             known.add(dom); seen += 1
             try:
-                page, final = L.fetch_page(url)
+                page, final = fetch_or_parent(url)
                 if not page: continue
                 text = page_text(page)
                 if len(text) < 400: continue
