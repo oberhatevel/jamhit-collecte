@@ -224,12 +224,48 @@ def fetch_page(url):
     if ctype not in ('text/html', 'application/xhtml+xml'): return '', final
     return body[:1_500_000].decode(cs, 'replace'), final
 
+# ---- Santé d'un site (06/12/2026) : page d'erreur, site en construction, domaine à vendre ou parqué → lien masqué sur l'annuaire
+PARK_HOSTS = re.compile(r'(^|\.)(sedo\.com|sedoparking\.com|afternic\.com|dan\.com|parkingcrew\.net|bodis\.com|above\.com|hugedomains\.com|godaddy\.com|domainmarket\.com|undeveloped\.com|parklogic\.com|uniregistry\.com)$', re.I)
+BAD_TITLE = re.compile(r'\b(?:404|410|500|502|503)\b|page (?:non trouv[ée]e|introuvable)|not found|introuvable|^(?:erreur|error)\b|\b(?:erreur|error)\s*:?\s*\d{3}|suspendu|suspended|en construction|under construction|coming soon|bient[oô]t (?:disponible|en ligne)|site en (?:cours|maintenance)|maintenance mode|for sale|[àa] vendre|parked|index of /|welcome to nginx|default (?:web )?(?:site )?page|apache2? .*default|^it works|domaine? (?:r[ée]serv[ée]|en vente)|site d[ée]sactiv[ée]|account suspended', re.I)
+BAD_TEXT = re.compile(r'(?:site|page)s? (?:est |actuellement |internet )?(?:en (?:cours de )?construction|en maintenance)|under construction|coming soon|domain(?: name)? (?:is )?(?:for sale|parked)|this domain (?:has been registered|is parked|may be for sale|is for sale)|buy this domain|achetez ce (?:nom de )?domaine|ce (?:nom de )?domaine (?:est )?(?:[àa] vendre|en vente|r[ée]serv[ée]|a [ée]t[ée] (?:enregistr|r[ée]serv)[ée])|account (?:has been )?suspended|compte (?:a [ée]t[ée] )?suspendu|site (?:a [ée]t[ée] |est )?(?:suspendu|d[ée]sactiv[ée]|ferm[ée] d[ée]finitivement)|f[ée]licitations ?! votre (?:site|domaine)|votre site (?:est en ligne|sera bient[oô]t)|page (?:par d[ée]faut|d.attente)', re.I)
+
+def page_problem(page, final):
+    """Raison si la page n'est pas une vraie page du site (erreur affichée, construction, domaine parqué), sinon ''."""
+    host = urllib.parse.urlsplit(final).hostname or ''
+    if PARK_HOSTS.search(host): return 'domaine à vendre ou parqué'
+    m = re.search(r'<title[^>]*>(.*?)</title>', page, re.I | re.S)
+    title = re.sub(r'\s+', ' ', html.unescape(m.group(1))).strip() if m else ''
+    if title and BAD_TITLE.search(title): return 'titre : ' + title[:80]
+    text = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', re.sub(r'<(script|style|noscript)\b.*?</\1>', ' ', page, flags=re.I | re.S)))).strip()
+    if len(text) < 2500:   # petite page d'attente seulement (un vrai site peut citer « en construction » ailleurs)
+        m = BAD_TEXT.search(text)
+        if m: return 'page : ' + m.group(0)[:80]
+    return ''
+
+def error_problem(e):
+    """Erreur sûre (page absente, serveur en panne, nom de domaine inconnu, certificat refusé) ou '' si passagère / douteuse."""
+    code = getattr(e, 'code', None)
+    if isinstance(code, int):   # HTTPError : 401 / 403 / 429 = souvent un blocage des robots, le site marche pour les visiteurs
+        return f'erreur HTTP {code}' if code in (404, 410) or code >= 500 else ''
+    t = str(getattr(e, 'reason', e))
+    if re.search(r'Name or service not known|nodename nor servname|getaddrinfo failed|No address associated|Temporary failure in name resolution', t): return 'nom de domaine introuvable'
+    if re.search(r'CERTIFICATE_VERIFY_FAILED|certificate|SSL', t, re.I): return 'certificat HTTPS refusé'
+    if re.search(r'Connection refused', t): return 'connexion refusée'
+    return ''
+
 def check_site(site):
-    url = site['website']; res = {'id': site['id'], 'emails': []}
+    url = site['website']; res = {'id': site['id'], 'emails': [], 'url': url}
     try:
         page, final = fetch_page(url)
     except Exception as e:
-        res['error'] = str(e)[:120]; return res
+        res['error'] = str(e)[:120]
+        why = error_problem(e)
+        if why: res['site'] = 'bad'; res['why'] = why
+        return res
+    if page:
+        why = page_problem(page, final)
+        if why: res['site'] = 'bad'; res['why'] = why; return res
+        res['site'] = 'ok'
     seen = {}
     for e in emails_in(page): seen.setdefault(e, final)
     links = []
