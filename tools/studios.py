@@ -71,17 +71,35 @@ DEPT_NOMS = {'01': 'Ain', '02': 'Aisne', '03': 'Allier', '04': 'Alpes-de-Haute-P
     '82': 'Tarn-et-Garonne', '83': 'Var', '84': 'Vaucluse', '85': 'Vendée', '86': 'Vienne', '87': 'Haute-Vienne', '88': 'Vosges', '89': 'Yonne',
     '90': 'Territoire de Belfort', '91': 'Essonne', '92': 'Hauts-de-Seine', '93': 'Seine-Saint-Denis', '94': 'Val-de-Marne', '95': "Val-d'Oise",
     '971': 'Guadeloupe', '972': 'Martinique', '973': 'Guyane', '974': 'La Réunion', '976': 'Mayotte'}
+# Villes moyennes (09/12/2026, « augmente le nombre de lieux, priorité aux studios ») : une seule recherche combinée chacune
+VILLES_MOYENNES = ("Saint-Maur-des-Fossés Aubervilliers Asnières-sur-Seine Colombes Vitry-sur-Seine Courbevoie Rueil-Malmaison Champigny-sur-Marne "
+    "Aulnay-sous-Bois Ivry-sur-Seine Levallois-Perret Issy-les-Moulineaux Noisy-le-Grand Antony Clichy Sarcelles Villejuif Massy Corbeil-Essonnes "
+    "Sartrouville Saint-Germain-en-Laye Poissy Meaux Chelles Pontault-Combault Pessac Mérignac Talence Bègles Vénissieux Vaulx-en-Velin Bron "
+    "Saint-Priest Caluire-et-Cuire Martigues Aubagne La_Seyne-sur-Mer Salon-de-Provence Istres Grasse Cagnes-sur-Mer Menton Saint-Herblain Rezé "
+    "Villeneuve-d'Ascq Wattrelos Maubeuge Cambrai Boulogne-sur-Mer Compiègne Creil Anglet Biarritz Blagnac Colomiers Castres Alès Vienne "
+    "Villefranche-sur-Saône Romans-sur-Isère Montélimar Échirolles Saint-Martin-d'Hères Voiron Aix-les-Bains Roanne Vierzon Dreux Châtellerault "
+    "Saintes Rochefort Cognac Bergerac Villeneuve-sur-Lot Dax Lannion Morlaix Concarneau Fougères Vitré Saint-Dié-des-Vosges Lunéville Sarreguemines "
+    "Forbach Sélestat Schiltigheim Montbéliard Dole Pontarlier Sens Le_Creusot Beaune Dieppe Elbeuf Vernon Lisieux Bayeux Granville Abbeville "
+    "Liévin Béthune Armentières Saint-Omer Épernay Sedan Saint-Dizier Manosque Orange Carpentras Cavaillon Lourdes Millau Figeac Thiers Riom "
+    "Issoire Saumur Sablé-sur-Sarthe Les_Sables-d'Olonne Challans Ancenis Redon Pontivy Auray Quimperlé Landerneau Dinan Lamballe "
+    "Hénin-Beaumont Haguenau Saint-Louis Guebwiller Épinay-sur-Seine Bondy Le_Blanc-Mesnil Rosny-sous-Bois Gennevilliers Nogent-sur-Marne "
+    "Saint-Ouen-sur-Seine Pantin Bagnolet Fontenay-sous-Bois Vincennes Montrouge Malakoff Saint-Quentin-en-Yvelines Évry Les_Mureaux "
+    "Saint-Paul Saint-Pierre Le_Tampon Le_Lamentin Les_Abymes Kourou").replace('_', ' ').split()
 # Grandes villes découpées : une recherche par groupe d'arrondissements (beaucoup de studios, une seule liste n'en donne que quelques-uns)
 ARRONDISSEMENTS = (['Paris %s' % a for a in ('1er 2e 3e 4e', '5e 6e 7e', '8e 9e 10e', '11e 12e', '13e 14e', '15e 16e', '17e 18e', '19e 20e')]
                    + ['Lyon %s' % a for a in ('1er 2e 3e 4e', '5e 6e 7e', '8e 9e')] + ['Marseille %s' % a for a in ('1er à 7e', '8e à 12e', '13e à 16e')])
 # Deux recherches par zone (02/12/2026 : une seule donnait 1 à 6 résultats) : studios privés, puis lieux associatifs et publics
 VARIANTES = {
     'prive': "les studios de répétition privés (location de salles équipées à l'heure ou au mois, studios d'enregistrement qui louent aussi des salles de répétition, locaux de répétition au mois, box de répétition)",
+    'tout': "les studios et locaux de répétition pour groupes de musique, privés comme associatifs ou publics (studios à l'heure, locaux au mois, MJC, centres culturels, SMAC, associations)",
     'public': "les lieux associatifs ou publics qui proposent des salles ou locaux de répétition aux groupes de musique (MJC, maisons de quartier, centres culturels, salles de musiques actuelles / SMAC, associations de musiciens, studios municipaux, conservatoires ou écoles de musique qui louent des studios)",
 }
 def zones():
     """Toutes les zones de recherche : villes, arrondissements des 3 grandes villes, départements."""
-    return [('v', v) for v in VILLES] + [('a', a) for a in ARRONDISSEMENTS] + [('d', c) for c in DEPT_NOMS]
+    return [('v', v) for v in VILLES] + [('a', a) for a in ARRONDISSEMENTS] + [('d', c) for c in DEPT_NOMS] + [('c', c) for c in VILLES_MOYENNES]
+def variants(kind):
+    """Recherches par zone : deux (privé, public) pour les villes, arrondissements et départements ; une combinée pour les villes moyennes."""
+    return ('tout',) if kind == 'c' else ('prive', 'public')
 def zone_label(kind, z):
     if kind == 'd': return f"dans le département {DEPT_NOMS[z]} ({z}), surtout hors des grandes villes"
     if kind == 'a': return f"à {z} (arrondissements)"
@@ -92,7 +110,16 @@ def discover_prompt(ville, variante='prive', kind='v'):
             "Appuie-toi notamment sur Studiomap, l'annuaire des studios d'Audiofanzine, les réseaux régionaux de musiques actuelles (Fracama, RIF…) "
             "et les sites des lieux eux-mêmes. N'invente rien : seulement des lieux qui existent, encore ouverts. Donne l'adresse du site du lieu lui-même "
             "(pas celle d'un annuaire ni d'un réseau social). "
-            "Réponds uniquement par une liste JSON : [{\"nom\": \"…\", \"ville\": \"…\", \"site\": \"https://… ou vide\"}].")
+            "Réponds uniquement par une liste JSON : [{\"nom\": \"…\", \"ville\": \"…\", \"adresse\": \"numéro et rue, ou vide\", "
+            "\"code_postal\": \"5 chiffres, ou vide\", \"site\": \"https://… ou vide\"}].")
+
+def verify_prompt(items):
+    """Vérification par la recherche des lieux dont le site est illisible ou absent (rien n'est gardé sans page qui le confirme)."""
+    return ("Vérifie avec une recherche web chacun de ces lieux de répétition pour groupes de musique en France : existe-t-il, est-il encore ouvert, "
+            "propose-t-il bien des salles ou locaux de répétition à des groupes ? Donne son adresse exacte et l'adresse d'une page web qui le confirme "
+            "(site du lieu, de la mairie, d'un réseau ou d'un article ; pas un résultat de recherche). N'invente rien : en cas de doute, confirme = false.\n"
+            + json.dumps(items, ensure_ascii=False) + "\nRéponds uniquement par une liste JSON, dans le même ordre : [{\"nom\": \"…\", \"confirme\": true/false, "
+            "\"adresse\": \"…\", \"code_postal\": \"5 chiffres\", \"ville\": \"…\", \"telephone\": \"… ou vide\", \"source\": \"https://…\"}]")
 
 def extract_prompt(name, text):
     return ("Voici le texte du site web d'un lieu de musique (« " + name + " »). Réponds uniquement par un objet JSON :\n"
@@ -137,50 +164,87 @@ def studio_of(info, cand, site):
             'street': str(info.get('adresse') or '').strip()[:160], 'zip': zipc, 'city': city, 'dept': '',
             'lat': 0, 'lon': 0, 'website': site, 'phone': str(info.get('telephone') or '').strip()[:40], 'src': 'web', 'info': ' · '.join(b for b in bits if b)[:400]}
 
+BAD_HOST = re.compile(r'(studiomap|audiofanzine|facebook|instagram|google|pagesjaunes|yelp|tripadvisor|quickstudio|linktr|wix\.com/?$)\.')
+WORKERS = 6   # sites visités en même temps (09/12/2026 : un par un, une nuit ne couvrait que 3 à 5 zones)
+
+def candidate(c):
+    """Candidat de la recherche nettoyé : (site ou '', hôte, code postal, rue)."""
+    site = str(c.get('site') or '').strip()
+    if site and not site.startswith('http'): site = 'https://' + site
+    if not SITE_RE.fullmatch(site): site = ''
+    host = urllib.parse.urlsplit(site).netloc.lower().removeprefix('www.')
+    if host and BAD_HOST.search(host): site, host = '', ''
+    return site, host, re.sub(r'\D', '', str(c.get('code_postal') or ''))[:5], str(c.get('adresse') or '').strip()
+
+def visit(c, site, host):
+    """Un candidat avec site : fiche extraite du site (dict), 'skip' (pas un lieu de répétition), ou None (site illisible)."""
+    try:
+        text, final = site_text(site)
+        if len(text) < 200: return None
+        info = json_in(gemini(extract_prompt(c.get('nom') or host, text)))
+    except Exception as e:
+        print(f'  {host} : {str(e)[:100]}', flush=True); return None
+    return studio_of(info, c, final if final.startswith('http') else site) or 'skip'
+
+def verified(items, cands):
+    """Lieux sans site lisible, confirmés par une recherche (page source exigée) → fiches."""
+    if not items: return []
+    try: res = json_in(gemini(verify_prompt(items), search=True)) or []
+    except Exception as e: print(f'  vérification impossible ({str(e)[:100]})', flush=True); return []
+    rows = []
+    for v, c in zip(res if isinstance(res, list) else [], cands):
+        if not isinstance(v, dict) or v.get('confirme') is not True: continue
+        src = str(v.get('source') or '').strip()
+        if not SITE_RE.fullmatch(src) or re.search(r'google\.|bing\.|vertexaisearch', src): continue
+        r = studio_of({'est_lieu_de_repetition': True, 'nom': v.get('nom') or c.get('nom'), 'adresse': v.get('adresse'), 'code_postal': v.get('code_postal'),
+                       'ville': v.get('ville') or c.get('ville'), 'telephone': v.get('telephone'), 'description': ''}, c, candidate(c)[0])
+        if r:
+            if not r['website']: r['id'] = 's' + str(zlib.crc32((r['name'] + '|' + r['zip']).lower().encode()))
+            rows.append(r)
+    return rows
+
 def run(minutes=40, villes=None):
     if not GEMINI_KEY: print('::warning::GEMINI_API_KEY absente : agent des studios désactivé.'); return
+    from concurrent.futures import ThreadPoolExecutor
     end = time.time() + minutes * 60
     state = L.api('kv-get', extra='&key=studios:done') if villes is None else {}
     done = set((state or {}).get('value') or []) if villes is None else set()
     # tâches = zone × variante ; clé « v|Nantes|prive » (ancienne clé « Nantes » = recherche privée de la ville déjà faite)
-    tasks = [(k, z, var) for k, z in (zones() if villes is None else [('v', v) for v in villes]) for var in VARIANTES]
+    tasks = [(k, z, var) for k, z in (zones() if villes is None else [('v', v) for v in villes]) for var in variants(k)]
     key = lambda k, z, var: f'{k}|{z}|{var}'
     todo = [t for t in tasks if key(*t) not in done and not (t[0] == 'v' and t[2] == 'prive' and t[1] in done)]
     if not todo:   # toutes les zones vues : nouveau tour
         done = set(); todo = tasks
     print(f'{len(todo)} recherches à faire sur {len(tasks)}', flush=True)
-    seen_hosts = set(); found = kept = 0
+    seen_hosts = set(); found = kept = checked = 0
+    pool = ThreadPoolExecutor(WORKERS)
     for kind, ville, var in todo:
         if time.time() > end: print('Durée atteinte : la suite au prochain passage.', flush=True); break
         label = (DEPT_NOMS.get(ville, ville) if kind == 'd' else ville) + f' ({var})'
         try: cands = json_in(gemini(discover_prompt(ville, var, kind), search=True)) or []
         except Exception as e: print(f'{label} : recherche impossible ({e})', flush=True); continue
-        rows = []
-        for c in cands if isinstance(cands, list) else []:
-            if time.time() > end + 300: break
-            if not isinstance(c, dict): continue
-            site = str(c.get('site') or '').strip()
-            if site and not site.startswith('http'): site = 'https://' + site
-            if not SITE_RE.fullmatch(site): site = ''
-            host = urllib.parse.urlsplit(site).netloc.lower().removeprefix('www.')
-            if not site or host in seen_hosts or re.search(r'(studiomap|audiofanzine|facebook|instagram|google|pagesjaunes|yelp|tripadvisor|quickstudio|linktr|wix\.com/?$)\.', host): continue
-            seen_hosts.add(host); found += 1
-            try:
-                text, final = site_text(site)
-                if len(text) < 200: continue
-                info = json_in(gemini(extract_prompt(c.get('nom') or host, text)))
-            except Exception as e:
-                print(f'  {host} : {str(e)[:100]}', flush=True); continue
-            r = studio_of(info, c, final if final.startswith('http') else site)
-            if r: rows.append(r)
-            time.sleep(1)
+        cands = [c for c in (cands if isinstance(cands, list) else []) if isinstance(c, dict) and len(str(c.get('nom') or '').strip()) > 1]
+        with_site, without = [], []
+        for c in cands:
+            site, host, zipc, street = candidate(c)
+            if site and host not in seen_hosts: seen_hosts.add(host); with_site.append((c, site, host))
+            elif not site and len(zipc) == 5: without.append(c)
+        found += len(with_site)
+        results = list(pool.map(lambda t: visit(*t), with_site))
+        rows = [r for r in results if isinstance(r, dict)]
+        # site illisible (refus des robots, erreur, délai) ou absent : vérification par la recherche, page source exigée
+        retry = [c for (c, _, _), r in zip(with_site, results) if r is None and len(candidate(c)[2]) == 5] + without
+        retry = retry[:15]
+        extra = verified([{'nom': c.get('nom'), 'ville': c.get('ville'), 'adresse': c.get('adresse'), 'code_postal': c.get('code_postal')} for c in retry], retry)
+        checked += len(retry); rows += extra
         if rows:
             try: L.api('import', {'venues': rows})
             except Exception as e: print(f'{label} : envoi impossible ({e})', flush=True); continue
         kept += len(rows); done.add(key(kind, ville, var))
-        print(f'{label} : {len(cands) if isinstance(cands, list) else 0} trouvés, {len(rows)} lieux de répétition gardés', flush=True)
+        print(f'{label} : {len(cands)} trouvés, {len(rows)} lieux de répétition gardés (dont {len(extra)} vérifiés par la recherche)', flush=True)
         if villes is None: L.api('kv-set', {'key': 'studios:done', 'value': sorted(done)})
-    print(f'Total : {found} sites visités, {kept} lieux de répétition envoyés', flush=True)
+    pool.shutdown(wait=False)
+    print(f'Total : {found} sites visités, {checked} lieux vérifiés par la recherche, {kept} lieux de répétition envoyés', flush=True)
     print('Base :', json.dumps(L.api('stats'), ensure_ascii=False), flush=True)
 
 if __name__ == '__main__':

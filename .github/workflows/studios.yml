@@ -1,0 +1,40 @@
+# Agent des lieux de répétition et studios (cible prioritaire) : deux passages par jour de 150 minutes,
+# recherches de Gemini par zone (grandes villes, arrondissements, villes moyennes, départements), visite des sites
+# des studios eux-mêmes, sinon vérification par la recherche avec page source. Reprise d'après l'état du serveur
+# (studios:done) : un seul passage à la fois (groupe de concurrence propre).
+name: Agent des studios
+on:
+  schedule:
+    - cron: '23 9 * * *'
+    - cron: '41 17 * * *'
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Durée (minutes)"
+        default: '150'
+permissions:
+  contents: read
+concurrency:
+  group: studios
+  cancel-in-progress: false
+jobs:
+  studios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - name: Agent des studios
+        env:
+          COLLECTE_TOKEN: ${{ secrets.COLLECTE_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          MINUTES: ${{ github.event.inputs.minutes || '150' }}
+        run: |
+          export JAMHIT_TOKEN=$(printf '%s' "$COLLECTE_TOKEN" | tr -d '[:space:]')
+          if [ ${#JAMHIT_TOKEN} -lt 24 ]; then echo "::warning::Secret COLLECTE_TOKEN absent ou trop court."; exit 0; fi
+          echo "::add-mask::$JAMHIT_TOKEN"
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://jamhit.fr/api/venues.php?a=stats&k=$JAMHIT_TOKEN")
+          if [ "$code" != 200 ]; then echo "::error::Jeton de la collecte refusé par jamhit.fr (HTTP $code)."; exit 1; fi
+          python3 tools/studios.py --minutes "$MINUTES" || echo "::warning::agent des studios interrompu (reprise au prochain passage)"
+          # adresses e-mail publiques des studios trouvés (prospection) : visite de leurs sites
+          python3 tools/lieux.py emails --minutes 20 || echo "::warning::visite des sites interrompue"

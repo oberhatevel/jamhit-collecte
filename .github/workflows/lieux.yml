@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "tout, fichiers, osm, repetition, studios, emails, artistes, photos, photos-reprise (fiches sans photo cherchées de nouveau), panoramax (photos de rue des lieux) ou liens (repérage de liens entrants)"
+        description: "tout, fichiers, festivals, festivals-sonde, osm, repetition, studios, emails, artistes, photos, photos-reprise (fiches sans photo cherchées de nouveau), panoramax (photos de rue des lieux) ou liens (repérage de liens entrants)"
         default: tout
       depts:
         description: "Départements à recollecter (ex. 44,85) ; vide = les plus anciens"
@@ -45,9 +45,13 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' "https://jamhit.fr/api/venues.php?a=stats&k=$JAMHIT_TOKEN")
           if [ "$code" != 200 ]; then echo "::error::Jeton de la collecte refusé par jamhit.fr (HTTP $code) : vérifier que COLLECTE_TOKEN est identique dans les deux dépôts et que le site a été redéployé."; exit 1; fi
           case "$MODE" in tout|fichiers) python3 tools/lieux.py fichiers || echo "::warning::import des listes en échec";; esac
+          # festivals de musique : Panorama des festivals (ministère de la Culture, Licence Ouverte) ; « festivals-sonde » affiche les champs
+          case "$MODE" in tout|festivals) python3 tools/festivals.py || echo "::warning::import des festivals en échec";;
+            festivals-sonde) python3 tools/festivals.py sonde || true;; esac
           case "$MODE" in tout|osm) python3 tools/lieux.py osm --minutes 100 ${DEPTS:+--depts "$DEPTS"} || echo "::warning::collecte OpenStreetMap interrompue (reprise au prochain passage)";; esac
           case "$MODE" in tout|repetition) python3 tools/lieux.py repetition --minutes 25 ${DEPTS:+--depts "$DEPTS"} || echo "::warning::recherche des lieux de répétition interrompue";; esac
-          case "$MODE" in tout|studios) python3 tools/studios.py --minutes $([ "$MODE" = studios ] && echo "$MINUTES" || echo 30) || echo "::warning::agent des lieux de répétition interrompu (reprise au prochain passage)";; esac
+          # agent des studios : tâche à part (studios.yml, deux fois par jour) ; ici seulement s'il est lancé à la main
+          case "$MODE" in studios) python3 tools/studios.py --minutes "$MINUTES" || echo "::warning::agent des lieux de répétition interrompu (reprise au prochain passage)";; esac
           case "$MODE" in tout|emails) python3 tools/lieux.py emails --minutes "$MINUTES" || echo "::warning::visite des sites interrompue";; esac
           case "$MODE" in tout|artistes)
             export JAMHIT_API=https://jamhit.fr/api/artists.php
