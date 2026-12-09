@@ -254,6 +254,12 @@ def error_problem(e):
     return ''
 
 def check_site(site):
+    """Visite d'un site : une erreur imprévue sur un site ne doit jamais arrêter toute la visite."""
+    try: return _check_site(site)
+    except Exception as e:
+        return {'id': site['id'], 'emails': [], 'url': site.get('website'), 'error': ('erreur : ' + str(e))[:120]}
+
+def _check_site(site):
     url = site['website']; res = {'id': site['id'], 'emails': [], 'url': url}
     try:
         page, final = fetch_page(url)
@@ -270,7 +276,8 @@ def check_site(site):
     for e in emails_in(page): seen.setdefault(e, final)
     links = []
     for href, label in LINK_RE.findall(page):
-        u = urllib.parse.urljoin(final, href.strip())
+        try: u = urllib.parse.urljoin(final, href.strip())
+        except ValueError: continue   # lien mal formé (ex. « Invalid IPv6 URL »)
         if u.startswith('http') and same_site(u, final) and (PAGE_WORDS.search(href) or PAGE_WORDS.search(re.sub('<[^>]+>', '', label))) and u not in links: links.append(u)
     for u in links[:3]:
         try:
