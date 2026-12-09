@@ -77,7 +77,8 @@ def q_musicians(occ=None):
     occs = occ or OCCUPATIONS
     return f'''SELECT ?a ?aLabel ?locLabel ?insee ?coord ?site ?mbid (GROUP_CONCAT(DISTINCT ?instLabel; separator="|") AS ?instruments) (GROUP_CONCAT(DISTINCT ?genreLabel; separator="|") AS ?genres) WHERE {{
   VALUES ?o {{ {occs} }}
-  ?a wdt:P31 wd:Q5 ; wdt:P106 ?o ; wdt:P551 ?loc .
+  ?a wdt:P31 wd:Q5 ; wdt:P106 ?o .
+  {{ ?a wdt:P551 ?loc }} UNION {{ ?a wdt:P937 ?loc }}   # résidence, ou lieu de travail (jamais le lieu de naissance)
   ?loc wdt:P17 wd:Q142 ; wdt:P625 ?coord .
   OPTIONAL {{ ?loc wdt:P374 ?insee }}
   FILTER NOT EXISTS {{ ?a wdt:P570 ?deces }}
