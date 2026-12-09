@@ -9,7 +9,7 @@ Usage :
     python3 tools/festivals.py sonde      # affiche les champs d'un enregistrement (vérifier le format)
     python3 tools/festivals.py fichier.json  # lit un export déjà téléchargé (tests)
 """
-import json, os, re, sys, unicodedata, urllib.parse, zlib
+import csv, io, json, os, re, sys, unicodedata, urllib.error, urllib.parse, urllib.request, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lieux as L
 
@@ -20,25 +20,53 @@ def norm(s):
     s = unicodedata.normalize('NFD', str(s or '')).encode('ascii', 'ignore').decode().lower()
     return re.sub(r'[^a-z0-9]+', '_', s).strip('_')
 
+def get(url, timeout=300):
+    """Corps de la réponse ; un navigateur ordinaire est annoncé (certains portails refusent les robots inconnus)."""
+    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (compatible; JamHitBot/1.0; +https://jamhit.fr/annuaire/)', 'Accept': 'application/json, text/csv, */*'})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+def as_rows(body):
+    """JSON (liste) ou CSV (séparateur deviné) → liste de dictionnaires ; sinon erreur avec le début de la réponse."""
+    txt = body.decode('utf-8-sig', 'replace')
+    t = txt.lstrip()
+    if t.startswith('['): return json.loads(t)
+    if t.startswith('{'):
+        j = json.loads(t); return j.get('results') or j.get('records') or []
+    head = t.split('\n', 1)[0]
+    if head.count(';') + head.count(',') >= 5:
+        sep = ';' if head.count(';') >= head.count(',') else ','
+        return list(csv.DictReader(io.StringIO(t), delimiter=sep))
+    raise ValueError('réponse inattendue : ' + re.sub(r'\s+', ' ', t[:160]))
+
 def download():
-    """Export JSON complet ; identifiant cherché dans le catalogue si les identifiants connus ne répondent plus."""
-    ids = list(IDS)
+    """Export complet du ministère (data.culture.gouv.fr) ; sinon fichier CSV publié sur data.gouv.fr."""
+    urls = [f'{BASE}/{i}/exports/{f}' for i in IDS for f in ('json', 'csv')]
     try:
         q = urllib.parse.quote('search("festivals")')
-        cat = json.loads(L.http(f'{BASE}?where={q}&limit=50', None, 60)[0])
-        ids += [d.get('dataset_id', '') for d in cat.get('results', []) if 'festival' in d.get('dataset_id', '')]
+        cat = json.loads(get(f'{BASE}?where={q}&limit=50', 60))
+        urls += [f'{BASE}/{d["dataset_id"]}/exports/json' for d in cat.get('results', []) if 'festival' in d.get('dataset_id', '')]
     except Exception as e:
-        print(f'catalogue indisponible : {e}', flush=True)
-    for i in dict.fromkeys(x for x in ids if x):
+        print(f'catalogue de data.culture.gouv.fr indisponible : {e}', flush=True)
+    try:   # même jeu de données référencé sur data.gouv.fr : ressources CSV / JSON
+        cat = json.loads(get('https://www.data.gouv.fr/api/1/datasets/?q=panorama+des+festivals&page_size=10', 60))
+        for d in cat.get('data', []):
+            if 'festival' not in (d.get('title', '') + d.get('slug', '')).lower(): continue
+            urls += [r['url'] for r in d.get('resources', []) if r.get('url') and (r.get('format') or '').lower() in ('csv', 'json')]
+    except Exception as e:
+        print(f'catalogue de data.gouv.fr indisponible : {e}', flush=True)
+    for u in dict.fromkeys(urls):
         try:
-            body = L.http(f'{BASE}/{i}/exports/json', None, 300)[0]
-            rows = json.loads(body)
-            if isinstance(rows, list) and rows:
-                print(f'jeu de données « {i} » : {len(rows)} festivals', flush=True)
+            rows = as_rows(get(u))
+            if isinstance(rows, list) and len(rows) > 100:
+                print(f'source : {u} ({len(rows)} festivals)', flush=True)
                 return rows
+            print(f'{u} : {len(rows)} lignes seulement', flush=True)
+        except urllib.error.HTTPError as e:
+            print(f'{u} : HTTP {e.code}', flush=True)
         except Exception as e:
-            print(f'« {i} » indisponible : {e}', flush=True)
-    raise SystemExit('Panorama des festivals introuvable (aucun identifiant ne répond).')
+            print(f'{u} : {e}', flush=True)
+    raise SystemExit('Panorama des festivals introuvable (aucune source ne répond).')
 
 def pick(row, *words, avoid=()):
     """Première valeur non vide dont le nom de colonne contient tous les mots (et aucun mot à éviter)."""
