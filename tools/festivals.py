@@ -41,7 +41,7 @@ def as_rows(body):
 
 def download():
     """Export complet du ministère (data.culture.gouv.fr) ; sinon fichier CSV publié sur data.gouv.fr."""
-    urls = [f'{BASE}/{i}/exports/{f}' for i in IDS for f in ('json', 'csv')]
+    urls = [f'{BASE}/{i}/exports/{f}' for i in IDS for f in ('json', 'csv')] + [f'https://data.culture.gouv.fr/api/records/1.0/download/?dataset={i}&format=json' for i in IDS]
     try:
         q = urllib.parse.quote('search("festivals")')
         cat = json.loads(get(f'{BASE}?where={q}&limit=50', 60))
@@ -80,8 +80,19 @@ def text(v):
     if isinstance(v, list): v = ', '.join(str(x) for x in v if x)
     return re.sub(r'\s+', ' ', str(v or '')).strip()
 
+SMALL = {'de', 'du', 'des', 'la', 'le', 'les', 'et', 'à', 'a', 'en', 'aux', 'au', 'sur', 'sous', 'pour', 'par', 'dans', 'un', 'une', 'd', 'l'}
+def nice(s):
+    """Texte tout en majuscules (ancien format) → casse habituelle : « JAZZ À VIENNE » → « Jazz à Vienne »."""
+    if not s or not s.isupper(): return s
+    out = []
+    for i, w in enumerate(re.split(r"([\s'’-]+)", s.lower())):
+        out.append(w if (i and w in SMALL) or not w[:1].isalpha() else w[:1].upper() + w[1:])
+    return ''.join(out)
+
 def position(row):
-    g = pick(row, 'geo') or pick(row, 'coordonnees') or pick(row, 'xy')
+    """Position du festival ; jamais le centre de la commune (coordonnees_insee) : le serveur le calcule d'après le code
+    postal et le signale comme approximatif."""
+    g = pick(row, 'geo', avoid=('insee',)) or pick(row, 'xy')
     try:
         if isinstance(g, dict): return float(g.get('lat')), float(g.get('lon'))
         if isinstance(g, str) and ',' in g:
@@ -90,8 +101,14 @@ def position(row):
         pass
     return 0.0, 0.0
 
-def period(p):
-    """Période principale du jeu de données → libellé court (filtres de la page : été, printemps, automne)."""
+MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
+def period(p, month=''):
+    """Période principale du jeu de données (ou mois habituel de début, ancien format) → libellé court (filtres de la page :
+    été, printemps, automne)."""
+    m = re.match(r'\s*(\d{1,2})', str(month or ''))
+    if m and 1 <= int(m.group(1)) <= 12:
+        k = int(m.group(1)); name = MOIS[k - 1]
+        return ('été' if 6 <= k <= 9 else 'printemps' if k <= 5 else 'automne') + f' (en {name})'
     n = norm(p)
     if not n: return ''
     if 'avant' in n: return 'printemps (janvier à juin)'
@@ -100,7 +117,7 @@ def period(p):
     return text(p)[:60]
 
 def is_music(row):
-    d = norm(pick(row, 'discipline', 'dominante'))
+    d = norm(pick(row, 'discipline', 'dominante') or pick(row, 'domaine', avoid=('complement',)))
     return 'musique' in d or bool(text(pick(row, 'sous_categorie', 'musique')))
 
 def festival_of(row):
@@ -108,6 +125,7 @@ def festival_of(row):
     if not name or not is_music(row): return None
     zip_ = re.sub(r'\D', '', text(pick(row, 'code_postal')))[:5]
     city = text(pick(row, 'commune', 'principale') or pick(row, 'commune'))
+    city = nice(city); name = nice(name)
     if len(zip_) != 5 and not city: return None
     street = text(pick(row, 'adresse_postale'))
     if not street:
@@ -117,12 +135,14 @@ def festival_of(row):
     mail = text(pick(row, 'mail')).lower()
     if not L.EMAIL_RE.fullmatch(mail or '-'): mail = ''
     lat, lon = position(row)
-    genre = text(pick(row, 'sous_categorie', 'musique', avoid=('cnm',)) or pick(row, 'sous_categorie', 'musique'))
-    year = re.sub(r'\D', '', text(pick(row, 'annee', 'creation')))[:4]
-    per = period(pick(row, 'periode', 'principale') or pick(row, 'periode'))
+    genre = text(pick(row, 'sous_categorie', 'musique', avoid=('cnm',)) or pick(row, 'sous_categorie', 'musique') or pick(row, 'complement', 'domaine'))
+    dom = text(pick(row, 'domaine', avoid=('complement',)))
+    if dom and norm(dom) not in norm(genre): genre = ', '.join(x for x in (dom, genre) if x)
+    year = re.sub(r'\D', '', text(pick(row, 'annee', 'creation') or pick(row, 'date', 'creation')))[:4]
+    per = period(pick(row, 'periode', 'principale') or pick(row, 'periode'), pick(row, 'mois', 'debut'))
     scope = text(pick(row, 'envergure'))
     info = ' · '.join(x for x in (per and 'Période : ' + per, genre and 'Musiques : ' + genre, year and 'Créé en ' + year, scope and 'Envergure : ' + scope.lower()) if x)
-    key = text(pick(row, 'identifiant', avoid=('epci', 'insee'))) or f'{name}|{zip_}'
+    key = text(pick(row, 'identifiant', avoid=('epci', 'insee')) or pick(row, 'identification')) or f'{name}|{zip_}'
     v = {'id': 'e' + str(zlib.crc32(key.encode('utf-8'))), 'kind': 'festival', 'name': name[:160], 'street': street[:160], 'zip': zip_ if len(zip_) == 5 else '',
          'city': city[:80], 'lat': lat, 'lon': lon, 'website': site[:300], 'phone': '', 'src': 'festivals', 'info': info[:400]}
     if mail and L.email_type(mail) == 'generique':   # adresse générique seulement (jamais une adresse nominative)
