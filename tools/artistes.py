@@ -21,9 +21,9 @@ UA = 'JamHitAnnuaire/1.0 (annuaire des groupes de musique ; +https://jamhit.fr/a
 WDQS = 'https://query.wikidata.org/sparql'
 MB = 'https://musicbrainz.org/ws/2/'
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Musiciens masqués de l'annuaire public pour l'instant (26/11/2026) : leur collecte est suspendue (requêtes lourdes,
-# MusicBrainz limite le débit) ; la remettre à True quand ils seront affichés aux personnes connectées.
-COLLECT_MUSICIANS = os.environ.get('JAMHIT_MUSICIENS', '') == '1'
+# Musiciens professionnels publics (09/12/2026) : affichés dans l'annuaire /musiciens-et-chanteurs/ (sans aucun moyen de
+# contact) ; collecte reprise (JAMHIT_MUSICIENS=0 pour la suspendre).
+COLLECT_MUSICIANS = os.environ.get('JAMHIT_MUSICIENS', '1') != '0'
 
 def http(url, data=None, timeout=90, headers=None):
     req = urllib.request.Request(url, data=data, headers={'User-Agent': UA, 'Accept': 'application/json', **(headers or {})})
@@ -73,9 +73,10 @@ def q_bands():
   OPTIONAL {{ ?a wdt:P136 ?genre . ?genre rdfs:label ?genreLabel . FILTER(LANG(?genreLabel) = "fr") }}
   SERVICE wikibase:label {{ bd:serviceParam wikibase:language "fr,en". ?a rdfs:label ?aLabel . ?loc rdfs:label ?locLabel . }}
 }} GROUP BY ?a ?aLabel ?locLabel ?insee ?coord ?site ?mbid'''
-def q_musicians():
+def q_musicians(occ=None):
+    occs = occ or OCCUPATIONS
     return f'''SELECT ?a ?aLabel ?locLabel ?insee ?coord ?site ?mbid (GROUP_CONCAT(DISTINCT ?instLabel; separator="|") AS ?instruments) (GROUP_CONCAT(DISTINCT ?genreLabel; separator="|") AS ?genres) WHERE {{
-  VALUES ?o {{ {OCCUPATIONS} }}
+  VALUES ?o {{ {occs} }}
   ?a wdt:P31 wd:Q5 ; wdt:P106 ?o ; wdt:P551 ?loc .
   ?loc wdt:P17 wd:Q142 ; wdt:P625 ?coord .
   OPTIONAL {{ ?loc wdt:P374 ?insee }}
@@ -106,16 +107,28 @@ def wd_rows(data, kind):
                     'links': [site] if site.startswith('http') else [], 'mbid': v('mbid'), 'src': 'wikidata'}
     return list(out.values())
 
+# Métier Wikidata → instrument affiché quand la fiche n'en indique aucun
+OCC_INST = {'Q177220': 'Chant', 'Q2252262': 'Chant', 'Q855091': 'Guitare', 'Q386854': 'Batterie', 'Q584301': 'Basse', 'Q486748': 'Piano',
+            'Q1075651': 'Claviers', 'Q12800682': 'Saxophone', 'Q1259917': 'Trompette', 'Q12377274': 'Violon'}
+
 def run_wikidata():
     total = 0
-    for kind, q in (('band', q_bands()), ('musician', q_musicians()))[:2 if COLLECT_MUSICIANS else 1]:
+    queries = [('band', q_bands(), '')]
+    if COLLECT_MUSICIANS: queries += [('musician', q_musicians('wd:' + o), o) for o in OCCUPATIONS.replace('wd:', '').split()]   # un métier par requête
+    seen = set()
+    for kind, q, occ in queries:
         try:
             data = json.loads(http(WDQS + '?' + urllib.parse.urlencode({'query': q, 'format': 'json'}), timeout=120, headers={'Accept': 'application/sparql-results+json'}))
         except Exception as e:
-            print(f'Wikidata ({kind}) : {e}', flush=True); continue
-        rows = wd_rows(data, kind); total += len(rows)
-        print(f'Wikidata : {len(rows)} {"groupes" if kind == "band" else "musiciens"}', flush=True)
-        send(rows)
+            print(f'Wikidata ({kind} {occ}) : {e}', flush=True); continue
+        rows = [r for r in wd_rows(data, kind) if r['id'] not in seen]
+        for r in rows:
+            seen.add(r['id'])
+            if kind == 'musician' and not r['instruments'] and occ in OCC_INST: r['instruments'] = [OCC_INST[occ]]
+        total += len(rows)
+        print(f'Wikidata : {len(rows)} {"groupes" if kind == "band" else "musiciens (" + occ + ")"}', flush=True)
+        for i in range(0, len(rows), 500): send(rows[i:i + 500])
+        time.sleep(2)
     return total
 
 # ---------------------------------------------------------------- MusicBrainz
