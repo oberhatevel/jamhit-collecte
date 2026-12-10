@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "tout, fichiers, festivals, festivals-sonde, pros, pros-sonde, youtube, osm, repetition, studios, emails, artistes, photos, photos-reprise (fiches sans photo cherchées de nouveau), panoramax (photos de rue des lieux) ou liens (repérage de liens entrants)"
+        description: "tout, fichiers, festivals, festivals-sonde, pros, pros-sonde, bilan, youtube, osm, repetition, studios, emails, artistes, photos, photos-reprise (fiches sans photo cherchées de nouveau), panoramax (photos de rue des lieux) ou liens (repérage de liens entrants)"
         default: tout
       depts:
         description: "Départements à recollecter (ex. 44,85) ; vide = les plus anciens"
@@ -48,6 +48,9 @@ jobs:
           case "$MODE" in tout|fichiers) python3 tools/lieux.py fichiers || echo "::warning::import des listes en échec";; esac
           # festivals de musique : Panorama des festivals (ministère de la Culture, Licence Ouverte) ; « festivals-sonde » affiche les champs
           # professionnels de la musique : Sirene (INSEE) + OpenStreetMap ; « pros-sonde » affiche une réponse brute
+          # bilan : chiffres de la base et de l'annuaire public des professionnels (ce que voit un visiteur)
+          if [ "$MODE" = bilan ]; then curl -s "https://jamhit.fr/api/venues.php?a=stats&k=$JAMHIT_TOKEN" | head -c 1500; echo
+            for m in "" magasin luthier location technique production diffusion ecole studio; do printf 'Annuaire public pros %s : ' "${m:-tous}"; curl -s "https://jamhit.fr/api/index.php?a=pub-venues&kind=${m:-pros}" | python3 -c 'import json,sys; d=json.load(sys.stdin); v=d.get("venues") or []; print(d.get("total"), "fiches ;", sum(1 for x in v if x.get("website")), "sites sur", len(v), "affichées ;", "exemple :", (v[0].get("name"), v[0].get("city"), v[0].get("kind")) if v else "-")' 2>&1; done; fi
           case "$MODE" in youtube) JAMHIT_API=https://jamhit.fr/api/artists.php python3 tools/artistes.py youtube || echo "::warning::recherche YouTube interrompue";; esac
           case "$MODE" in tout) python3 tools/pros.py --minutes 35 || echo "::warning::professionnels interrompus";;
             pros) python3 tools/pros.py --minutes "$MINUTES" || echo "::warning::professionnels interrompus";;
