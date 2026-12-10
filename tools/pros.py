@@ -15,6 +15,7 @@ Usage :
     python3 tools/pros.py               # Sirene puis OpenStreetMap (durée --minutes, 40 par défaut ; reprise au passage suivant)
     python3 tools/pros.py sirene|osm    # une seule source
     python3 tools/pros.py sonde         # affiche une réponse brute de chaque source (vérifier le format)
+    python3 tools/pros.py coords        # site officiel et téléphone des fiches sans site (recherche web de Gemini, site vérifié)
 """
 import json, os, re, sys, time, unicodedata, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -223,11 +224,93 @@ def sonde():
         vs = sirene_dept(code, '44', time.time() + 600) or []
         print(f'{code} 44 : {len(vs)} retenus ; exemples :', json.dumps(vs[:4], ensure_ascii=False))
 
+# ---- Coordonnées (10/12/2026, demande de l'utilisateur : « Ni tel ni mail. L'annuaire sert à quoi ? ») ----
+# Sirene ne publie ni site ni téléphone. Pour chaque fiche sans site (métiers utiles aux groupes d'abord : api/venues.php pros-todo),
+# une recherche web de Gemini (Google Search, usage prévu par l'API) donne le site officiel du professionnel ; le site est vérifié
+# (page réelle qui cite le nom) et son téléphone y est relevé. Sans site : page publique Facebook / Instagram gardée comme lien
+# (jamais lue), téléphone seulement si une page source est donnée. Annuaires d'entreprises jamais retenus comme site.
+# Les adresses e-mail sont relevées ensuite par la visite nocturne habituelle (tools/lieux.py emails), jamais pour un indépendant.
+DIR_HOST = re.compile(r'(^|\.)(pagesjaunes|societe|pappers|infogreffe|verif|annuaire-entreprises|manageo|kompass|corporama|score3|lefigaro|google|bing|yelp|mappy|'
+                      r'tripadvisor|justacote|hoodspot|cylex|118712|118000|annuaire|linkedin|youtube|wikipedia|doctolib|leboncoin|vertexaisearch|indeed|starofservice|'
+                      r'audiofanzine|studiomap|houzz|planity|lagazettedescommunes|data\.gouv|insee|entreprises\.lefigaro|dirigeants?)\.', re.I)
+SOCIAL = re.compile(r'(^|\.)(facebook\.com|instagram\.com)$', re.I)
+PHONE_RE = re.compile(r'(?<![\d+])(?:\+33\s?|0033\s?|0)[1-9](?:[\s.\-]?\d{2}){4}(?!\d)')
+KIND_FR = {'studio': "studio d'enregistrement", 'luthier': 'luthier ou réparateur d\'instruments', 'magasin': 'magasin de musique', 'location': 'location de matériel de sono ou de scène',
+           'technique': 'prestataire son et lumière', 'ecole': 'école de musique', 'diffusion': 'tourneur ou agence artistique', 'production': 'label ou éditeur de musique'}
+
+def coords_prompt(items):
+    rows = [{'n': i, 'nom': x['name'], 'activite': KIND_FR.get(x['kind'], 'professionnel de la musique'), 'adresse': ' '.join(filter(None, [x.get('street'), x.get('zip'), x.get('city')]))} for i, x in enumerate(items)]
+    return ("Voici des professionnels de la musique en France (nom, activité, adresse officielle). Pour chacun, cherche sur le web son site internet officiel "
+            "(le sien, pas un annuaire d'entreprises comme Pappers, Societe.com, PagesJaunes) et son numéro de téléphone professionnel tel qu'il le publie. "
+            "S'il n'a pas de site, donne sa page publique Facebook ou Instagram dans \"reseau\". Vérifie que c'est bien la même entreprise (même nom et même ville). "
+            "N'invente rien : laisse vide en cas de doute.\n" + json.dumps(rows, ensure_ascii=False)
+            + "\nRéponds uniquement par une liste JSON : [{\"n\": numéro, \"site\": \"https://… ou vide\", \"reseau\": \"https://… ou vide\", "
+            "\"telephone\": \"… ou vide\", \"source\": \"https://page où figure le téléphone, ou vide\"}]")
+
+def name_words(name):
+    return [w for w in re.findall(r'[a-z0-9]{4,}', ascii_low(name)) if w not in ('music', 'musique', 'studio', 'studios', 'records', 'production', 'productions', 'sarl', 'eurl', 'sas', 'sasu', 'association')]
+
+def phone_of(text):
+    for m in PHONE_RE.finditer(text or ''):
+        d = re.sub(r'\D', '', m.group(0))
+        if d.startswith('0033'): d = '0' + d[4:]
+        elif d.startswith('33'): d = '0' + d[2:]
+        if len(d) == 10 and not d.startswith('08'): return ' '.join(d[i:i + 2] for i in range(0, 10, 2))   # 08 : numéros surtaxés ou de standard écartés
+    return ''
+
+def clean_url(u):
+    u = str(u or '').strip()
+    if u and not u.startswith('http'): u = 'https://' + u
+    return u if re.fullmatch(r'https?://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(/\S*)?', u) and len(u) <= 255 else ''
+
+def coord_one(x, g):
+    """Réponse de Gemini pour une fiche → {id, website, phone} vérifiés (vides si rien de sûr)."""
+    out = {'id': x['id'], 'website': '', 'phone': ''}
+    site = clean_url(g.get('site')); host = (urllib.parse.urlsplit(site).hostname or '').lower().removeprefix('www.')
+    if site and DIR_HOST.search(host): site = ''
+    if site and SOCIAL.search(host): g['reseau'] = g.get('reseau') or site; site = ''
+    words = name_words(x['name'])
+    if site:
+        try:
+            page, final = L.fetch_page(site)
+            low = ascii_low(re.sub(r'<[^>]+>', ' ', page or ''))
+            if page and not L.page_problem(page, final) and (not words or any(w in low for w in words)):
+                out['website'] = final if final.startswith('http') else site
+                out['phone'] = phone_of(re.sub(r'<[^>]+>', ' ', page))
+        except Exception as e:
+            print(f"  {host} : {str(e)[:80]}", flush=True)
+    if not out['website']:
+        soc = clean_url(g.get('reseau')); sh = (urllib.parse.urlsplit(soc).hostname or '').lower().removeprefix('www.').removeprefix('m.')
+        if soc and SOCIAL.search(sh): out['website'] = soc   # lien seulement : jamais visité (conditions d'utilisation)
+    src = clean_url(g.get('source')); sh = (urllib.parse.urlsplit(src).hostname or '').lower()
+    if not out['phone'] and src and not re.search(r'google\.|bing\.|vertexaisearch', sh): out['phone'] = phone_of(str(g.get('telephone') or ''))
+    return out
+
+def run_coords(minutes, batch=8):
+    import studios as S
+    if not S.GEMINI_KEY: print('coordonnées : pas de clé GEMINI_API_KEY, rien à faire'); return
+    end = time.time() + minutes * 60; total = found = 0
+    while time.time() < end:
+        todo = L.api('pros-todo', extra='&n=200').get('todo') or []
+        if not todo: print('coordonnées : toutes les fiches ont été cherchées'); break
+        for i in range(0, len(todo), batch):
+            if time.time() > end: break
+            items = todo[i:i + batch]
+            try: res = S.json_in(S.gemini(coords_prompt(items), search=True)) or []
+            except Exception as e: print(f'  recherche impossible ({str(e)[:100]})', flush=True); time.sleep(30); continue
+            by = {r.get('n'): r for r in res if isinstance(r, dict)} if isinstance(res, list) else {}
+            out = [coord_one(x, by.get(j) or {}) for j, x in enumerate(items)]
+            r = L.api('pros-coords', {'results': out})
+            total += len(out); found += r.get('found', 0)
+            print(f"  {len(out)} fiches, {r.get('found', 0)} avec site ou téléphone ({', '.join(o['id'] for o in out if o['website'] or o['phone']) or '-'})", flush=True)
+    print(f'coordonnées : {total} fiches cherchées, {found} avec site ou téléphone')
+
 if __name__ == '__main__':
     args = sys.argv[1:]
     minutes = int(args[args.index('--minutes') + 1]) if '--minutes' in args else 40
-    mode = next((a for a in args if a in ('sirene', 'osm', 'sonde')), '')
+    mode = next((a for a in args if a in ('sirene', 'osm', 'sonde', 'coords')), '')
     if mode == 'sonde': sonde()
+    elif mode == 'coords': run_coords(minutes)
     elif mode == 'sirene': run_sirene(minutes)
     elif mode == 'osm': run_osm(minutes)
     else:

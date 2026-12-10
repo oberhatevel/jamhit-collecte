@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "tout, fichiers, festivals, festivals-sonde, pros, pros-sonde, bilan, youtube, osm, repetition, studios, emails, artistes, photos, photos-reprise (fiches sans photo cherchées de nouveau), panoramax (photos de rue des lieux) ou liens (repérage de liens entrants)"
+        description: "tout, fichiers, festivals, festivals-sonde, pros, pros-sonde, pros-coords (site et téléphone des professionnels), bilan, youtube, osm, repetition, studios, emails, artistes, photos, photos-reprise (fiches sans photo cherchées de nouveau), panoramax (photos de rue des lieux) ou liens (repérage de liens entrants)"
         default: tout
       depts:
         description: "Départements à recollecter (ex. 44,85) ; vide = les plus anciens"
@@ -56,6 +56,9 @@ jobs:
           case "$MODE" in tout) python3 tools/pros.py --minutes 35 || echo "::warning::professionnels interrompus";;
             pros) python3 tools/pros.py --minutes "$MINUTES" || echo "::warning::professionnels interrompus";;
             pros-sonde) python3 tools/pros.py sonde || true;; esac
+          # coordonnées des professionnels (site officiel, téléphone) : avant la visite des sites, qui relève ensuite leurs adresses génériques
+          case "$MODE" in tout) python3 tools/pros.py coords --minutes 40 || echo "::warning::coordonnées des professionnels interrompues";;
+            pros-coords) python3 tools/pros.py coords --minutes "$MINUTES" || echo "::warning::coordonnées des professionnels interrompues";; esac
           case "$MODE" in tout|festivals) python3 tools/festivals.py || echo "::warning::import des festivals en échec";;
             festivals-sonde) python3 tools/festivals.py sonde || true;; esac
           case "$MODE" in tout|osm) python3 tools/lieux.py osm --minutes 100 ${DEPTS:+--depts "$DEPTS"} || echo "::warning::collecte OpenStreetMap interrompue (reprise au prochain passage)";; esac
