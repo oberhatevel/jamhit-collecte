@@ -245,6 +245,41 @@ def run_emails(minutes=30, batch=200):
         print(f'{done} sites de groupes visités, {found} avec une adresse', flush=True)
     return done
 
+YT_KEY = os.environ.get('YOUTUBE_API_KEY', '')
+def yt_match(title, name):
+    """Chaîne retenue seulement si son nom est celui de l'artiste (« officiel », « official », « - Topic » tolérés)."""
+    t = re.sub(r'\b(officiel(le)?|official|music|musique|band|groupe)\b|-\s*topic$', ' ', (title or '').lower())
+    return norm(t) == norm(name) and len(norm(name)) >= 3
+
+def run_youtube(per_run=90):
+    """Chaîne YouTube officielle des artistes publics sans lien YouTube : API YouTube Data v3 (clé YOUTUBE_API_KEY,
+    10 000 unités par jour ; une recherche = 100 unités → 90 artistes par passage). Seul un nom de chaîne identique est
+    retenu (jamais une chaîne approchante) ; un artiste sans résultat n'est recherché de nouveau qu'au bout de 90 jours."""
+    if not YT_KEY: print('YOUTUBE_API_KEY absente : recherche YouTube ignorée', flush=True); return 0
+    todo = api('yttodo', extra=f'&n={per_run}').get('artists', [])
+    out, found = [], 0
+    for a in todo:
+        q = urllib.parse.urlencode({'part': 'snippet', 'type': 'channel', 'maxResults': 5, 'regionCode': 'FR', 'relevanceLanguage': 'fr',
+                                    'q': a['name'] + (' groupe' if a['kind'] == 'band' else ' musique'), 'key': YT_KEY})
+        try:
+            with urllib.request.urlopen(urllib.request.Request('https://www.googleapis.com/youtube/v3/search?' + q, headers={'User-Agent': UA}), timeout=30) as r:
+                items = json.loads(r.read()).get('items') or []
+        except Exception as e:
+            code = getattr(e, 'code', 0)
+            print(f'  YouTube : {e}', flush=True)
+            if code in (403, 429): break   # quota du jour atteint ou clé refusée : la suite au prochain passage
+            continue
+        url = ''
+        for it in items:
+            cid = (it.get('id') or {}).get('channelId') or (it.get('snippet') or {}).get('channelId') or ''
+            if re.match(r'^UC[\w-]{22}$', cid) and yt_match((it.get('snippet') or {}).get('title') or (it.get('snippet') or {}).get('channelTitle'), a['name']):
+                url = 'https://www.youtube.com/channel/' + cid; break
+        found += bool(url); out.append({'id': a['id'], 'url': url})
+        time.sleep(0.3)
+    if out: api('ytadd', {'results': out})
+    print(f'YouTube : {len(out)} artistes cherchés, {found} chaîne(s) officielle(s) ajoutée(s)', flush=True)
+    return found
+
 if __name__ == '__main__':
     mode = sys.argv[1] if len(sys.argv) > 1 else ''
     args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
@@ -253,5 +288,6 @@ if __name__ == '__main__':
     elif mode == 'musicbrainz': run_musicbrainz(float(args.get('--minutes', 30)))
     elif mode == 'liens': run_links(float(args.get('--minutes', 30)))
     elif mode == 'emails': run_emails(float(args.get('--minutes', 30)))
+    elif mode == 'youtube': run_youtube(int(args.get('--n', 90)))
     else: sys.exit(__doc__)
     print('Base :', json.dumps(api('stats'), ensure_ascii=False), flush=True)

@@ -109,9 +109,9 @@ def discover_prompt(ville, variante='prive', kind='v'):
     return (f"Liste {VARIANTES.get(variante, VARIANTES['prive'])} {zone_label(kind, ville)}, en France. Donne-en le plus possible (jusqu'à 30). "
             "Appuie-toi notamment sur Studiomap, l'annuaire des studios d'Audiofanzine, les réseaux régionaux de musiques actuelles (Fracama, RIF…) "
             "et les sites des lieux eux-mêmes. N'invente rien : seulement des lieux qui existent, encore ouverts. Donne l'adresse du site du lieu lui-même "
-            "(pas celle d'un annuaire ni d'un réseau social). "
+            "(pas celle d'un annuaire ni d'un réseau social) ; s'il n'a pas de site, donne l'adresse de sa page publique Facebook ou Instagram dans \"reseau\". "
             "Réponds uniquement par une liste JSON : [{\"nom\": \"…\", \"ville\": \"…\", \"adresse\": \"numéro et rue, ou vide\", "
-            "\"code_postal\": \"5 chiffres, ou vide\", \"site\": \"https://… ou vide\"}].")
+            "\"code_postal\": \"5 chiffres, ou vide\", \"site\": \"https://… ou vide\", \"reseau\": \"https://… ou vide\"}].")
 
 def verify_prompt(items):
     """Vérification par la recherche des lieux dont le site est illisible ou absent (rien n'est gardé sans page qui le confirme)."""
@@ -165,6 +165,14 @@ def studio_of(info, cand, site):
             'lat': 0, 'lon': 0, 'website': site, 'phone': str(info.get('telephone') or '').strip()[:40], 'src': 'web', 'info': ' · '.join(b for b in bits if b)[:400]}
 
 BAD_HOST = re.compile(r'(studiomap|audiofanzine|facebook|instagram|google|pagesjaunes|yelp|tripadvisor|quickstudio|linktr|wix\.com/?$)\.')
+# Réseaux sociaux (10/12/2026, choix de l'utilisateur « pistes ») : la page publique d'un lieu sans site est gardée comme
+# lien de sa fiche, jamais lue ni copiée (conditions d'utilisation de Meta) ; la fiche n'est créée qu'après vérification par la recherche.
+SOCIAL_HOST = re.compile(r'(^|\.)(facebook\.com|instagram\.com)$')
+def social_of(c):
+    u = str(c.get('reseau') or '').strip()
+    if u and not u.startswith('http'): u = 'https://' + u
+    h = urllib.parse.urlsplit(u).netloc.lower().removeprefix('www.').removeprefix('m.')
+    return u if SITE_RE.fullmatch(u) and SOCIAL_HOST.search(h) and len(u) <= 255 else ''
 WORKERS = 6   # sites visités en même temps (09/12/2026 : un par un, une nuit ne couvrait que 3 à 5 zones)
 
 def candidate(c):
@@ -173,7 +181,9 @@ def candidate(c):
     if site and not site.startswith('http'): site = 'https://' + site
     if not SITE_RE.fullmatch(site): site = ''
     host = urllib.parse.urlsplit(site).netloc.lower().removeprefix('www.')
-    if host and BAD_HOST.search(host): site, host = '', ''
+    if host and BAD_HOST.search(host):
+        if SOCIAL_HOST.search(host) and not c.get('reseau'): c['reseau'] = site   # page Facebook / Instagram donnée comme site : gardée comme lien
+        site, host = '', ''
     return site, host, re.sub(r'\D', '', str(c.get('code_postal') or ''))[:5], str(c.get('adresse') or '').strip()
 
 def visit(c, site, host):
@@ -199,7 +209,9 @@ def verified(items, cands):
         r = studio_of({'est_lieu_de_repetition': True, 'nom': v.get('nom') or c.get('nom'), 'adresse': v.get('adresse'), 'code_postal': v.get('code_postal'),
                        'ville': v.get('ville') or c.get('ville'), 'telephone': v.get('telephone'), 'description': ''}, c, candidate(c)[0])
         if r:
-            if not r['website']: r['id'] = 's' + str(zlib.crc32((r['name'] + '|' + r['zip']).lower().encode()))
+            if not r['website']:
+                r['id'] = 's' + str(zlib.crc32((r['name'] + '|' + r['zip']).lower().encode()))
+                r['website'] = social_of(c)   # page publique du réseau social : lien seulement
             rows.append(r)
     return rows
 
