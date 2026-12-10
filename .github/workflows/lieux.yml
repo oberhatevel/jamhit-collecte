@@ -21,7 +21,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: lieux${{ github.event.inputs.mode == 'panoramax' && '-panoramax' || '' }}   # photos de rue : table à part, en parallèle
+  group: lieux${{ github.event.inputs.mode == 'panoramax' && '-panoramax' || (endsWith(github.event.inputs.mode, '-sonde') && '-sonde' || '') }}   # photos de rue : table à part, en parallèle
   cancel-in-progress: false
 jobs:
   lieux:
