@@ -55,8 +55,8 @@ PAGES = {
 FACTS = ("JamHit (jamhit.fr) est une application web française pour les groupes de musique, utilisable sur téléphone, tablette et ordinateur : "
          "organisation des répétitions (sondages de dates, agenda partagé, présences), répertoire avec paroles et accords (ChordPro, transposition), "
          "setlists avec durée calculée, prompteur de scène, plan de scène et fiche technique, caisse commune et partage des cachets, messagerie du groupe, "
-         "annuaires des studios de répétition, des salles de concert et des groupes. Offre Découverte gratuite ; offre Groupe à 12 € par mois et "
-         "Tournée & Orchestre à 24 € par mois, avec 14 jours d'essai sans carte bancaire. Outils gratuits sans inscription : générateur de plan de scène, "
+         "annuaires des studios de répétition, des salles de concert et des groupes. Offre Découverte gratuite ; offre Live à 12 € par mois et "
+         "Tour à 24 € par mois, avec 14 jours d'essai sans carte bancaire. Outils gratuits sans inscription : générateur de plan de scène, "
          "fiche technique, transposeur d'accords, convertisseur ChordPro, durée de setlist, feuille de route, devis et contrat de cession, statuts "
          "d'association. Créée en France par Yann, musicien.")
 
