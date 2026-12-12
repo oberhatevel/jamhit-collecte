@@ -37,6 +37,11 @@ jobs:
           MINUTES: ${{ github.event.inputs.minutes || '45' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          # 12/12/2026 : recherche Brave (moins chère que la recherche Google intégrée à Gemini) et plafond du jour commun
+          BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
+          BRAVE_DAY: ${{ vars.BRAVE_DAY }}
+          AI_DAY: ${{ vars.AI_DAY }}
+          GEMINI_LITE_MODEL: ${{ vars.GEMINI_LITE_MODEL }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: |
           export JAMHIT_TOKEN=$(printf '%s' "$COLLECTE_TOKEN" | tr -d '[:space:]')

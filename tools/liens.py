@@ -7,7 +7,7 @@ lancé chaque nuit par la tâche « Lieux de l'annuaire » du dépôt public jam
 
 0. Pistes (SEEDS : annuaires et plateformes choisis par l'utilisateur) et sites ajoutés dans l'administration (« À analyser ») :
    analysés en premier.
-1. Découverte : recherche web de Gemini (Google Search), thème par thème (RECHERCHES : annuaires musicaux, plateformes,
+1. Découverte : recherche Brave (12/12/2026 ; avant : recherche Google intégrée à Gemini, trop chère), thème par thème (QUERIES : annuaires musicaux, plateformes,
    annuaires de logiciels, pages de ressources, écoles, MJC, blogs, comparatifs…), région par région pour les sujets locaux.
 2. Visite polie de chaque page (robots.txt, une page par seconde ; adresse inventée par la recherche = chemin remonté) ;
    lien vers jamhit.fr déjà présent = « lien en place ».
@@ -74,37 +74,32 @@ SEEDS = [
 
 REGIONS = ['Auvergne-Rhône-Alpes', 'Bourgogne-Franche-Comté', 'Bretagne', 'Centre-Val de Loire', 'Corse', 'Grand Est', 'Hauts-de-France',
            'Île-de-France', 'Normandie', 'Nouvelle-Aquitaine', 'Occitanie', 'Pays de la Loire', "Provence-Alpes-Côte d'Azur"]
-# Thèmes de recherche ; « {r} » = une recherche par région
-RECHERCHES = {
-    'annuaires': "des annuaires de sites francophones consacrés à la musique qui acceptent l'inscription de nouveaux sites (catégories logiciels, outils, ressources pour musiciens) ; donne la page d'inscription ou la catégorie",
-    'plateformes': "des plateformes et communautés musicales françaises (annuaires de groupes et d'artistes, petites annonces entre musiciens, ressources) qui référencent des outils pour les groupes",
-    'logiciels': "des annuaires et catalogues français d'applications et de logiciels où un éditeur peut inscrire une application pour musiciens (catégorie musique, organisation, associations)",
-    'annuaires-r': "des annuaires culturels, associatifs ou des musiques actuelles de la région {r} qui référencent des ressources ou des outils pour les musiciens et les groupes",
-    'ressources': "des pages françaises de liens utiles ou de ressources pour les musiciens et les groupes amateurs (outils en ligne, applications, annuaires, conseils pratiques)",
-    'ressources-r': "des pages « ressources », « liens utiles » ou « boîte à outils » destinées aux musiciens et groupes de la région {r} (centres d'information musiques actuelles, pôles régionaux, réseaux de salles)",
-    'ecoles-r': "des écoles de musique, conservatoires ou écoles de musiques actuelles de la région {r} qui publient une page de ressources ou de liens utiles pour leurs élèves",
-    'mjc-r': "des MJC, maisons de quartier, centres culturels ou associations de la région {r} qui accompagnent des groupes de musique et publient des ressources ou des liens utiles",
-    'blogs': "des blogs et sites d'actualité musicale en français qui publient des conseils pratiques ou des sélections d'outils pour les groupes de musique",
-    'comparatifs': "des articles en français qui comparent ou recommandent des applications ou logiciels pour les musiciens et groupes (setlist, prompteur, partitions, organisation des répétitions)",
-    'tech': "des pages en français sur le son et la technique de scène pour groupes amateurs (fiche technique, plan de scène, patch, balances) qui proposent des modèles ou des outils",
-    'admin': "des pages en français qui expliquent l'administratif d'un groupe de musique (association loi 1901, cachets, GUSO, contrat de cession, SACEM) et listent des modèles ou outils",
-    'reprises': "des sites et forums d'information en français pour les groupes de reprises et tribute bands (conseils, ressources, annuaires)",
-    'repetition': "des pages en français qui listent des studios de répétition ou donnent des conseils pour répéter en groupe",
+# 12/12/2026 : recherche Brave (mots simples) à la place de la recherche Google intégrée à Gemini ; « {r} » = région
+QUERIES = {
+    'annuaires': 'annuaire sites musique ajouter un site inscription',
+    'plateformes': 'communauté musiciens annuaire groupes petites annonces',
+    'logiciels': 'annuaire applications logiciels musique ajouter application',
+    'annuaires-r': 'annuaire musiques actuelles ressources musiciens {r}',
+    'ressources': 'liens utiles ressources musiciens groupes amateurs outils',
+    'ressources-r': 'ressources musiciens liens utiles musiques actuelles {r}',
+    'ecoles-r': 'école de musique liens utiles ressources élèves {r}',
+    'mjc-r': 'MJC accompagnement groupes de musique ressources {r}',
+    'blogs': 'blog conseils groupe de musique organisation outils',
+    'comparatifs': 'meilleures applications pour musiciens setlist prompteur groupe',
+    'tech': 'fiche technique plan de scène groupe modèle',
+    'admin': 'association loi 1901 groupe de musique cachet GUSO contrat de cession',
+    'reprises': 'groupe de reprises tribute band conseils ressources',
+    'repetition': 'studios de répétition liste conseils répéter en groupe',
 }
 BAD_HOSTS = re.compile(r'(^|\.)(facebook|instagram|twitter|x|tiktok|youtube|youtu|linkedin|pinterest|reddit|google|wikipedia|wikimedia|amazon|fnac|apple|spotify|deezer|'
                        r'soundcloud|discord|leboncoin|pagesjaunes|tripadvisor|yelp|linktr|jamhit|gouv|service-public|legifrance)\.')
 
 def tasks():
     out = []
-    for k, q in RECHERCHES.items():
+    for k, q in QUERIES.items():
         if '{r}' in q: out += [(f'{k}|{r}', q.replace('{r}', r)) for r in REGIONS]
         else: out.append((k, q))
     return out
-
-def search_prompt(q):
-    return ("Cherche sur le web " + q + ".\nDonne jusqu'à 15 pages précises (pas la page d'accueil d'un réseau social, pas de forum privé), "
-            "de préférence des pages qui contiennent déjà des liens vers d'autres sites utiles.\n"
-            "Réponds seulement en JSON : [{\"url\": \"adresse complète de la page\", \"titre\": \"…\"}]")
 
 def judge_prompt(url, title, text, hint=None):
     pages = '\n'.join(f'- {p} : {d}' for p, d in PAGES.items())
@@ -239,7 +234,7 @@ def visit(url, dom, title_hint='', hint=None):
     if len(text) < 400 and not hint: return None
     m = TITLE_RE.search(page); title = re.sub(r'\s+', ' ', _h.unescape(m.group(1))).strip() if m else (title_hint or dom)
     if link_info(page)[0]: return candidate(final, title, None, [], linked=True, page=page)   # déjà cité : rien à demander
-    verdict = S.json_in(S.gemini(judge_prompt(final, title, text, hint)))
+    verdict = S.json_in(S.gemini(judge_prompt(final, title, text, hint), lite=False))   # message à relire : modèle habituel (sans recherche)
     if not (isinstance(verdict, dict) and verdict.get('pertinent') is True) and not hint: return None
     p = urllib.parse.urlsplit(final)
     # adresse publiée : la page elle-même et ses pages « contact / mentions », sinon l'accueil du site
@@ -257,6 +252,7 @@ def run_queue(end):
         if time.time() > end: break
         err = 'page illisible'
         try: r = visit(s_['url'], s_['domain'], hint={'action': s_.get('action'), 'note': s_.get('note'), 'kind': s_.get('kind')})
+        except S.B.Stop: raise
         except Exception as e: r = None; err = str(e)[:200]
         if r: row = {'action': s_.get('action'), **r, 'queued': True, 'domain': s_['domain']}
         else: row = {'url': s_['url'], 'domain': s_['domain'], 'queued': True, 'failed': True, 'err': f"Site injoignable par l'agent ({err}) : vérifiez l'adresse, puis « Analyser de nouveau »."}
@@ -265,9 +261,14 @@ def run_queue(end):
         time.sleep(1)
 
 def run(minutes=20):
+    try: _run(minutes)
+    except S.B.Stop as e: print(f'Arrêt : {e}. Reprise au prochain passage ; {S.B.budget().report()}', flush=True)
+
+def _run(minutes=20):
     if not S.GEMINI_KEY: print('::warning::GEMINI_API_KEY absente : agent des liens désactivé.'); return
     end = time.time() + minutes * 60
     run_queue(end)
+    if not S.B.KEY: print('::warning::BRAVE_API_KEY absente : découverte de nouveaux sites arrêtée (pistes analysées).'); return
     known = set(L.api('known').get('domains') or [])
     done = set(L.api('state').get('value') or [])
     todo = [t for t in tasks() if t[0] not in done]
@@ -276,7 +277,8 @@ def run(minutes=20):
     seen = kept = 0
     for key, q in todo:
         if time.time() > end: print('Durée atteinte : la suite au prochain passage.', flush=True); break
-        try: cands = S.json_in(S.gemini(search_prompt(q), search=True)) or []
+        try: cands = [{'url': r['url'], 'titre': r['title']} for r in S.B.search(q, 15)]
+        except S.B.Stop: raise
         except Exception as e: print(f'{key} : recherche impossible ({e})', flush=True); continue
         rows = []
         for c in cands if isinstance(cands, list) else []:
@@ -290,6 +292,7 @@ def run(minutes=20):
             try:
                 r = visit(url, dom, str(c.get('titre') or ''))
                 if r: rows.append(r)
+            except S.B.Stop: raise
             except Exception as e:
                 print(f'  {dom} : {str(e)[:100]}', flush=True)
             time.sleep(1)

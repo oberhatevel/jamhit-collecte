@@ -5,24 +5,27 @@ France et en extrait lui-même les informations, pour l'annuaire JamHit (lancé 
 
     python3 tools/studios.py [--minutes 40] [--villes Nantes,Lyon]
 
-1. Découverte, zone par zone (VILLES : préfectures et grandes villes ; arrondissements de Paris, Lyon, Marseille ; départements),
-   deux recherches par zone (studios privés, puis lieux associatifs et publics) : recherche web de Gemini (Google Search, usage
-   prévu par l'API) avec pour pistes les sources indiquées par l'utilisateur (Studiomap, Audiofanzine, réseaux régionaux
-   et SMAC, MJC, conservatoires). Résultat : nom, ville et site de chaque studio. Les annuaires ne sont pas aspirés :
-   aucune de leurs pages n'est copiée, seuls les studios qu'ils citent sont retrouvés.
+1. Découverte, zone par zone (VILLES : préfectures et grandes villes ; arrondissements de Paris, Lyon, Marseille ; départements ;
+   villes moyennes), deux recherches par zone (studios privés, puis lieux associatifs et publics) : depuis le 12/12/2026,
+   **recherche Brave** (une requête par zone, brave.py ; avant : recherche Google intégrée à Gemini, trop chère). Annuaires,
+   réseaux sociaux et presse écartés ; sites déjà lus gardés sur le serveur (studios:seen) et jamais relus avant un nouveau tour.
 2. Extraction, studio par studio : visite polie du site du studio lui-même (robots.txt respecté, accueil + 3 pages
    « contact / tarifs / salles / accès » du même site, une page par seconde), puis lecture du texte par Gemini → nom,
-   adresse, code postal, ville, téléphone, tarif, salles, courte description. Écarté si ce n'est pas un lieu de répétition.
+   adresse, code postal, ville, téléphone, tarif, salles, courte description (modèle « lite », sans recherche). Écarté si ce n'est
+   pas un lieu de répétition. Plafond du jour commun à tous les agents (brave.Budget) : au plafond, arrêt jusqu'au lendemain.
 3. Envoi au serveur (api/venues.php import, type « repetition », source « web », identifiant s<crc32 du domaine>) :
    fusion avec la fiche OpenStreetMap ou FEDELIMA du même lieu (même site ou même nom dans le département). Les adresses
    e-mail sont relevées ensuite par la visite nocturne habituelle (tools/lieux.py emails).
-Rien n'est écrit dans le dépôt. Clé GEMINI_API_KEY (secret GitHub), jeton JAMHIT_TOKEN (cron_token)."""
+Rien n'est écrit dans le dépôt. Clés BRAVE_API_KEY et GEMINI_API_KEY (secrets GitHub), jeton JAMHIT_TOKEN (cron_token)."""
 import json, os, re, sys, time, urllib.parse, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lieux as L
 
+import brave as B
 GEMINI_KEY = os.environ.get('GEMINI_API_KEY', '').strip()
 MODEL = os.environ.get('GEMINI_MODEL', '').strip() or 'gemini-flash-latest'
+# 12/12/2026 (coûts) : extraction par un modèle « lite », jamais de recherche Google intégrée (remplacée par Brave Search, voir brave.py)
+LITE = os.environ.get('GEMINI_LITE_MODEL', '').strip() or 'gemini-flash-lite-latest'
 GEN = 'https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={k}'
 
 # Préfectures et grandes villes (une recherche par ville ; l'état serveur « studios:done » évite de refaire les mêmes)
@@ -37,16 +40,21 @@ VILLES = ('Paris Marseille Lyon Toulouse Nice Nantes Montpellier Strasbourg Bord
           'Vesoul Chaumont Bar-le-Duc Thionville Haguenau Annemasse Thonon-les-Bains Sète Narbonne Arles Fréjus Hyères Draguignan Pointe-à-Pitre Fort-de-France '
           'Cayenne Saint-Denis-de-la-Réunion Mamoudzou').split()
 
-def gemini(prompt, search=False, tries=3):
-    """Appel de Gemini (réponse en texte) ; recherche Google si search=True. Quota ou serveur occupé : nouvel essai."""
+def gemini(prompt, lite=True, tries=3):
+    """Appel de Gemini SANS recherche web (réponse en texte), compté dans le plafond du jour (brave.Budget) ; modèle « lite »
+    par défaut. Crédits épuisés (402) : B.Stop (l'agent s'arrête) ; quota ou serveur occupé : nouvel essai."""
+    if not GEMINI_KEY: raise B.Stop('GEMINI_API_KEY absente')
+    B.budget().take('ai')
     body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'temperature': 0.1}}
-    if search: body['tools'] = [{'google_search': {}}]
+    model = LITE if lite else MODEL
     for t in range(tries):
         try:
-            raw, _, _, _ = L.http(GEN.format(m=MODEL, k=urllib.parse.quote(GEMINI_KEY)), json.dumps(body).encode(), 120, {'Content-Type': 'application/json'})
+            raw, _, _, _ = L.http(GEN.format(m=model, k=urllib.parse.quote(GEMINI_KEY)), json.dumps(body).encode(), 120, {'Content-Type': 'application/json'})
             j = json.loads(raw)
-            return ''.join(p.get('text', '') for p in (j.get('candidates') or [{}])[0].get('content', {}).get('parts', []))
+            return ''.join(p.get('text', '') for p in (j.get('candidates') or [{}])[0].get('content', {}).get('parts', []) if not p.get('thought'))
         except Exception as e:
+            if '402' in str(e): raise B.Stop(f'crédits Gemini épuisés ({str(e)[:80]})')
+            if '404' in str(e) and model == LITE and LITE != MODEL: model = MODEL; continue   # modèle lite inconnu : modèle habituel
             if t == tries - 1: raise
             print(f'  Gemini : {str(e)[:120]}, nouvel essai', flush=True); time.sleep(20 * (t + 1))
 
@@ -105,21 +113,20 @@ def zone_label(kind, z):
     if kind == 'a': return f"à {z} (arrondissements)"
     return f"à {z} et dans ses environs immédiats"
 
-def discover_prompt(ville, variante='prive', kind='v'):
-    return (f"Liste {VARIANTES.get(variante, VARIANTES['prive'])} {zone_label(kind, ville)}, en France. Donne-en le plus possible (jusqu'à 30). "
-            "Appuie-toi notamment sur Studiomap, l'annuaire des studios d'Audiofanzine, les réseaux régionaux de musiques actuelles (Fracama, RIF…) "
-            "et les sites des lieux eux-mêmes. N'invente rien : seulement des lieux qui existent, encore ouverts. Donne l'adresse du site du lieu lui-même "
-            "(pas celle d'un annuaire ni d'un réseau social) ; s'il n'a pas de site, donne l'adresse de sa page publique Facebook ou Instagram dans \"reseau\". "
-            "Réponds uniquement par une liste JSON : [{\"nom\": \"…\", \"ville\": \"…\", \"adresse\": \"numéro et rue, ou vide\", "
-            "\"code_postal\": \"5 chiffres, ou vide\", \"site\": \"https://… ou vide\", \"reseau\": \"https://… ou vide\"}].")
-
-def verify_prompt(items):
-    """Vérification par la recherche des lieux dont le site est illisible ou absent (rien n'est gardé sans page qui le confirme)."""
-    return ("Vérifie avec une recherche web chacun de ces lieux de répétition pour groupes de musique en France : existe-t-il, est-il encore ouvert, "
-            "propose-t-il bien des salles ou locaux de répétition à des groupes ? Donne son adresse exacte et l'adresse d'une page web qui le confirme "
-            "(site du lieu, de la mairie, d'un réseau ou d'un article ; pas un résultat de recherche). N'invente rien : en cas de doute, confirme = false.\n"
-            + json.dumps(items, ensure_ascii=False) + "\nRéponds uniquement par une liste JSON, dans le même ordre : [{\"nom\": \"…\", \"confirme\": true/false, "
-            "\"adresse\": \"…\", \"code_postal\": \"5 chiffres\", \"ville\": \"…\", \"telephone\": \"… ou vide\", \"source\": \"https://…\"}]")
+# Recherche Brave (12/12/2026) : une requête par zone et variante, mots simples (la recherche n'est plus confiée à Gemini)
+QUERY = {'prive': 'studio de répétition musique {z}', 'public': 'salle de répétition musique MJC association {z}', 'tout': 'studio local de répétition musique {z}'}
+def zone_query(kind, z):
+    if kind == 'd': return DEPT_NOMS[z]
+    return z
+REP_RE = re.compile(r'r[ée]p[ée]t|studio|local|locaux|\bbox\b|salle', re.I)
+def brave_cands(kind, z, var, limit=12):
+    """Résultats Brave d'une zone → candidats {nom, ville, site} (annuaires, réseaux sociaux et pages sans rapport écartés)."""
+    out = []
+    for r in B.search(QUERY.get(var, QUERY['tout']).format(z=zone_query(kind, z)), 20):
+        if not REP_RE.search(r['title'] + ' ' + r['description']): continue
+        out.append({'nom': re.split(r'\s[|–—-]\s', r['title'])[0].strip()[:160], 'ville': '' if kind == 'd' else z, 'site': r['url']})
+        if len(out) >= limit: break
+    return out
 
 def extract_prompt(name, text):
     return ("Voici le texte du site web d'un lieu de musique (« " + name + " »). Réponds uniquement par un objet JSON :\n"
@@ -160,11 +167,14 @@ def studio_of(info, cand, site):
     if n > 0: bits.append(f"{n} salle{'s' if n > 1 else ''} de répétition")
     desc = str(info.get('description') or '').strip()[:160]
     if desc: bits.append(desc)
-    return {'id': 's' + str(zlib.crc32((host or (name + '|' + city).lower()).encode())), 'kind': 'repetition', 'name': name,
+    if host and SHARED_HOST.search(host): host = ''   # site partagé par plusieurs lieux : identifiant d'après le nom
+    return {'id': 's' + str(zlib.crc32((host or (name + '|' + (zipc if not host else city)).lower()).encode())), 'kind': 'repetition', 'name': name,
             'street': str(info.get('adresse') or '').strip()[:160], 'zip': zipc, 'city': city, 'dept': '',
             'lat': 0, 'lon': 0, 'website': site, 'phone': str(info.get('telephone') or '').strip()[:40], 'src': 'web', 'info': ' · '.join(b for b in bits if b)[:400]}
 
-BAD_HOST = re.compile(r'(studiomap|audiofanzine|facebook|instagram|google|pagesjaunes|yelp|tripadvisor|quickstudio|linktr|wix\.com/?$)\.')
+SHARED_HOST = re.compile(r'(^|[.-])(ville|mairie|agglo|metropole|metropolis|communaute|cc-|paris|lyon|marseille|gouv|wixsite|jimdo|over-blog|blogspot|wordpress|free|orange)[.-]')
+BAD_HOST = re.compile(r'(studiomap|audiofanzine|facebook|instagram|google|pagesjaunes|yelp|tripadvisor|quickstudio|linktr|wix\.com/?$|youtube|tiktok|leboncoin|wikipedia|'
+                      r'linkedin|pappers|societe|annuaire|118712|118000|mappy|waze|petitfute|hellowork|indeed|ouest-france|lefigaro|actu|francebleu)\.')
 # Réseaux sociaux (10/12/2026, choix de l'utilisateur « pistes ») : la page publique d'un lieu sans site est gardée comme
 # lien de sa fiche, jamais lue ni copiée (conditions d'utilisation de Meta) ; la fiche n'est créée qu'après vérification par la recherche.
 SOCIAL_HOST = re.compile(r'(^|\.)(facebook\.com|instagram\.com)$')
@@ -192,71 +202,58 @@ def visit(c, site, host):
         text, final = site_text(site)
         if len(text) < 200: return None
         info = json_in(gemini(extract_prompt(c.get('nom') or host, text)))
+    except B.Stop: raise
     except Exception as e:
         print(f'  {host} : {str(e)[:100]}', flush=True); return None
     return studio_of(info, c, final if final.startswith('http') else site) or 'skip'
 
-def verified(items, cands):
-    """Lieux sans site lisible, confirmés par une recherche (page source exigée) → fiches."""
-    if not items: return []
-    try: res = json_in(gemini(verify_prompt(items), search=True)) or []
-    except Exception as e: print(f'  vérification impossible ({str(e)[:100]})', flush=True); return []
-    rows = []
-    for v, c in zip(res if isinstance(res, list) else [], cands):
-        if not isinstance(v, dict) or v.get('confirme') is not True: continue
-        src = str(v.get('source') or '').strip()
-        if not SITE_RE.fullmatch(src) or re.search(r'google\.|bing\.|vertexaisearch', src): continue
-        r = studio_of({'est_lieu_de_repetition': True, 'nom': v.get('nom') or c.get('nom'), 'adresse': v.get('adresse'), 'code_postal': v.get('code_postal'),
-                       'ville': v.get('ville') or c.get('ville'), 'telephone': v.get('telephone'), 'description': ''}, c, candidate(c)[0])
-        if r:
-            if not r['website']:
-                r['id'] = 's' + str(zlib.crc32((r['name'] + '|' + r['zip']).lower().encode()))
-                r['website'] = social_of(c)   # page publique du réseau social : lien seulement
-            rows.append(r)
-    return rows
-
 def run(minutes=40, villes=None):
+    if not B.KEY: print('::warning::BRAVE_API_KEY absente : agent des studios arrêté (ajoutez le secret dans jamhit-collecte).'); return
     if not GEMINI_KEY: print('::warning::GEMINI_API_KEY absente : agent des studios désactivé.'); return
     from concurrent.futures import ThreadPoolExecutor
     end = time.time() + minutes * 60
     state = L.api('kv-get', extra='&key=studios:done') if villes is None else {}
     done = set((state or {}).get('value') or []) if villes is None else set()
-    # tâches = zone × variante ; clé « v|Nantes|prive » (ancienne clé « Nantes » = recherche privée de la ville déjà faite)
+    # sites déjà lus lors des passages précédents (empreintes des noms d'hôte) : jamais relus avant un nouveau tour
+    seen = set((L.api('kv-get', extra='&key=studios:seen') or {}).get('value') or []) if villes is None else set()
     tasks = [(k, z, var) for k, z in (zones() if villes is None else [('v', v) for v in villes]) for var in variants(k)]
     key = lambda k, z, var: f'{k}|{z}|{var}'
     todo = [t for t in tasks if key(*t) not in done and not (t[0] == 'v' and t[2] == 'prive' and t[1] in done)]
     if not todo:   # toutes les zones vues : nouveau tour
-        done = set(); todo = tasks
+        done = set(); seen = set(); todo = tasks
     print(f'{len(todo)} recherches à faire sur {len(tasks)}', flush=True)
-    seen_hosts = set(); found = kept = checked = 0
+    found = kept = 0; stop = ''
     pool = ThreadPoolExecutor(WORKERS)
-    for kind, ville, var in todo:
-        if time.time() > end: print('Durée atteinte : la suite au prochain passage.', flush=True); break
-        label = (DEPT_NOMS.get(ville, ville) if kind == 'd' else ville) + f' ({var})'
-        try: cands = json_in(gemini(discover_prompt(ville, var, kind), search=True)) or []
-        except Exception as e: print(f'{label} : recherche impossible ({e})', flush=True); continue
-        cands = [c for c in (cands if isinstance(cands, list) else []) if isinstance(c, dict) and len(str(c.get('nom') or '').strip()) > 1]
-        with_site, without = [], []
-        for c in cands:
-            site, host, zipc, street = candidate(c)
-            if site and host not in seen_hosts: seen_hosts.add(host); with_site.append((c, site, host))
-            elif not site and len(zipc) == 5: without.append(c)
-        found += len(with_site)
-        results = list(pool.map(lambda t: visit(*t), with_site))
-        rows = [r for r in results if isinstance(r, dict)]
-        # site illisible (refus des robots, erreur, délai) ou absent : vérification par la recherche, page source exigée
-        retry = [c for (c, _, _), r in zip(with_site, results) if r is None and len(candidate(c)[2]) == 5] + without
-        retry = retry[:15]
-        extra = verified([{'nom': c.get('nom'), 'ville': c.get('ville'), 'adresse': c.get('adresse'), 'code_postal': c.get('code_postal')} for c in retry], retry)
-        checked += len(retry); rows += extra
-        if rows:
-            try: L.api('import', {'venues': rows})
-            except Exception as e: print(f'{label} : envoi impossible ({e})', flush=True); continue
-        kept += len(rows); done.add(key(kind, ville, var))
-        print(f'{label} : {len(cands)} trouvés, {len(rows)} lieux de répétition gardés (dont {len(extra)} vérifiés par la recherche)', flush=True)
-        if villes is None: L.api('kv-set', {'key': 'studios:done', 'value': sorted(done)})
-    pool.shutdown(wait=False)
-    print(f'Total : {found} sites visités, {checked} lieux vérifiés par la recherche, {kept} lieux de répétition envoyés', flush=True)
+    def save():
+        if villes is None:
+            L.api('kv-set', {'key': 'studios:done', 'value': sorted(done)})
+            L.api('kv-set', {'key': 'studios:seen', 'value': sorted(seen)[-30000:]})
+    try:
+        for kind, ville, var in todo:
+            if time.time() > end: print('Durée atteinte : la suite au prochain passage.', flush=True); break
+            label = (DEPT_NOMS.get(ville, ville) if kind == 'd' else ville) + f' ({var})'
+            try: cands = brave_cands(kind, ville, var)
+            except B.Stop: raise
+            except Exception as e: print(f'{label} : recherche impossible ({str(e)[:120]})', flush=True); continue
+            with_site = []
+            for c in cands:
+                site, host, _, _ = candidate(c)
+                h = zlib.crc32((host + (urllib.parse.urlsplit(site).path if SHARED_HOST.search(host or '') else '')).encode())
+                if site and h not in seen: seen.add(h); with_site.append((c, site, host))
+            found += len(with_site)
+            results = list(pool.map(lambda t: visit(*t), with_site))
+            rows = [r for r in results if isinstance(r, dict)]
+            if rows:
+                try: L.api('import', {'venues': rows})
+                except Exception as e: print(f'{label} : envoi impossible ({e})', flush=True); continue
+            kept += len(rows); done.add(key(kind, ville, var))
+            print(f'{label} : {len(cands)} résultats, {len(with_site)} sites lus, {len(rows)} lieux de répétition gardés', flush=True)
+            save()
+    except B.Stop as e:
+        stop = str(e); print(f'Arrêt : {stop}. Reprise au prochain passage.', flush=True)
+    pool.shutdown(wait=True)
+    save()
+    print(f'Total : {found} sites lus, {kept} lieux de répétition envoyés ; {B.budget().report()}', flush=True)
     print('Base :', json.dumps(L.api('stats'), ensure_ascii=False), flush=True)
 
 if __name__ == '__main__':

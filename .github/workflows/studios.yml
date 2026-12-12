@@ -1,6 +1,6 @@
-# Agent des lieux de répétition et studios (cible prioritaire) : deux passages par jour de 150 minutes,
-# recherches de Gemini par zone (grandes villes, arrondissements, villes moyennes, départements), visite des sites
-# des studios eux-mêmes, sinon vérification par la recherche avec page source. Reprise d'après l'état du serveur
+# Agent des lieux de répétition et studios (cible prioritaire) : deux passages par jour (150 minutes au plus),
+# recherche Brave par zone (grandes villes, arrondissements, villes moyennes, départements), visite des sites des studios
+# eux-mêmes, lecture par un modèle Gemini « lite » sans recherche ; plafond du jour commun à tous les agents (tools/brave.py). Reprise d'après l'état du serveur
 # (studios:done) : un seul passage à la fois (groupe de concurrence propre).
 name: Agent des studios
 on:
@@ -28,6 +28,11 @@ jobs:
           COLLECTE_TOKEN: ${{ secrets.COLLECTE_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          # 12/12/2026 : recherche Brave (moins chère que la recherche Google intégrée à Gemini) et plafond du jour commun
+          BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
+          BRAVE_DAY: ${{ vars.BRAVE_DAY }}
+          AI_DAY: ${{ vars.AI_DAY }}
+          GEMINI_LITE_MODEL: ${{ vars.GEMINI_LITE_MODEL }}
           MINUTES: ${{ github.event.inputs.minutes || '150' }}
         run: |
           export JAMHIT_TOKEN=$(printf '%s' "$COLLECTE_TOKEN" | tr -d '[:space:]')

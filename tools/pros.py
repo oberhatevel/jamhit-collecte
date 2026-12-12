@@ -238,15 +238,6 @@ PHONE_RE = re.compile(r'(?<![\d+])(?:\+33\s?|0033\s?|0)[1-9](?:[\s.\-]?\d{2}){4}
 KIND_FR = {'studio': "studio d'enregistrement", 'luthier': 'luthier ou réparateur d\'instruments', 'magasin': 'magasin de musique', 'location': 'location de matériel de sono ou de scène',
            'technique': 'prestataire son et lumière', 'ecole': 'école de musique', 'diffusion': 'tourneur ou agence artistique', 'production': 'label ou éditeur de musique'}
 
-def coords_prompt(items):
-    rows = [{'n': i, 'nom': x['name'], 'activite': KIND_FR.get(x['kind'], 'professionnel de la musique'), 'adresse': ' '.join(filter(None, [x.get('street'), x.get('zip'), x.get('city')]))} for i, x in enumerate(items)]
-    return ("Voici des professionnels de la musique en France (nom, activité, adresse officielle). Pour chacun, cherche sur le web son site internet officiel "
-            "(le sien, pas un annuaire d'entreprises comme Pappers, Societe.com, PagesJaunes) et son numéro de téléphone professionnel tel qu'il le publie. "
-            "S'il n'a pas de site, donne sa page publique Facebook ou Instagram dans \"reseau\". Vérifie que c'est bien la même entreprise (même nom et même ville). "
-            "N'invente rien : laisse vide en cas de doute.\n" + json.dumps(rows, ensure_ascii=False)
-            + "\nRéponds uniquement par une liste JSON : [{\"n\": numéro, \"site\": \"https://… ou vide\", \"reseau\": \"https://… ou vide\", "
-            "\"telephone\": \"… ou vide\", \"source\": \"https://page où figure le téléphone, ou vide\"}]")
-
 def name_words(name):
     return [w for w in re.findall(r'[a-z0-9]{4,}', ascii_low(name)) if w not in ('music', 'musique', 'studio', 'studios', 'records', 'production', 'productions', 'sarl', 'eurl', 'sas', 'sasu', 'association')]
 
@@ -286,24 +277,47 @@ def coord_one(x, g):
     if not out['phone'] and src and not re.search(r'google\.|bing\.|vertexaisearch', sh): out['phone'] = phone_of(str(g.get('telephone') or ''))
     return out
 
-def run_coords(minutes, batch=8):
-    import studios as S
-    if not S.GEMINI_KEY: print('coordonnées : pas de clé GEMINI_API_KEY, rien à faire'); return
+def brave_coords(x):
+    """Une recherche Brave par fiche (12/12/2026, à la place de la recherche Google intégrée à Gemini) → réponse au format de
+    coord_one : premier résultat qui cite le nom (site officiel, sinon page Facebook / Instagram), téléphone lu dans l'extrait."""
+    import brave as B
+    q = f"{x['name']} {x.get('city') or ''} {KIND_FR.get(x['kind'], 'musique').split(' ou ')[0]}".strip()
+    words = name_words(x['name']); g = {}
+    for r in B.search(q, 10):
+        u = clean_url(r['url']); h = (urllib.parse.urlsplit(u).hostname or '').lower().removeprefix('www.').removeprefix('m.')
+        txt = ascii_low(r['title'] + ' ' + r['description'])
+        if not u or (words and not any(w in txt or w in h.replace('-', '') for w in words)): continue
+        if SOCIAL.search(h):
+            g.setdefault('reseau', u); continue
+        if DIR_HOST.search(h) or re.search(r'(^|\.)(google|bing|pagesjaunes|annuaire|118|mappy|linkedin|indeed|youtube)\.', h): continue
+        if 'site' not in g:
+            g['site'] = u
+            tel = phone_of(r['description'])
+            if tel: g['telephone'], g['source'] = tel, u
+    return g
+
+def run_coords(minutes, batch=20):
+    import brave as B
+    if not B.KEY: print('::warning::coordonnées : BRAVE_API_KEY absente, rien à faire (ajoutez le secret dans jamhit-collecte)'); return
     end = time.time() + minutes * 60; total = found = 0
-    while time.time() < end:
-        todo = L.api('pros-todo', extra='&n=200').get('todo') or []
-        if not todo: print('coordonnées : toutes les fiches ont été cherchées'); break
-        for i in range(0, len(todo), batch):
-            if time.time() > end: break
-            items = todo[i:i + batch]
-            try: res = S.json_in(S.gemini(coords_prompt(items), search=True)) or []
-            except Exception as e: print(f'  recherche impossible ({str(e)[:100]})', flush=True); time.sleep(30); continue
-            by = {r.get('n'): r for r in res if isinstance(r, dict)} if isinstance(res, list) else {}
-            out = [coord_one(x, by.get(j) or {}) for j, x in enumerate(items)]
-            r = L.api('pros-coords', {'results': out})
-            total += len(out); found += r.get('found', 0)
-            print(f"  {len(out)} fiches, {r.get('found', 0)} avec site ou téléphone ({', '.join(o['id'] for o in out if o['website'] or o['phone']) or '-'})", flush=True)
-    print(f'coordonnées : {total} fiches cherchées, {found} avec site ou téléphone')
+    try:
+        while time.time() < end:
+            todo = L.api('pros-todo', extra='&n=200').get('todo') or []
+            if not todo: print('coordonnées : toutes les fiches ont été cherchées'); break
+            for i in range(0, len(todo), batch):
+                if time.time() > end: break
+                items = todo[i:i + batch]; out = []
+                for x in items:
+                    try: g = brave_coords(x)
+                    except B.Stop: raise
+                    except Exception as e: print(f"  {x['name']} : recherche impossible ({str(e)[:80]})", flush=True); g = {}
+                    out.append(coord_one(x, g))
+                r = L.api('pros-coords', {'results': out})
+                total += len(out); found += r.get('found', 0)
+                print(f"  {len(out)} fiches, {r.get('found', 0)} avec site ou téléphone ({', '.join(o['id'] for o in out if o['website'] or o['phone']) or '-'})", flush=True)
+    except B.Stop as e:
+        print(f'coordonnées : arrêt ({e}), reprise au prochain passage', flush=True)
+    print(f'coordonnées : {total} fiches cherchées, {found} avec site ou téléphone ; {B.budget().report()}')
 
 if __name__ == '__main__':
     args = sys.argv[1:]
