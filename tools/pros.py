@@ -230,7 +230,7 @@ def sonde():
 # (page réelle qui cite le nom) et son téléphone y est relevé. Sans site : page publique Facebook / Instagram gardée comme lien
 # (jamais lue), téléphone seulement si une page source est donnée. Annuaires d'entreprises jamais retenus comme site.
 # Les adresses e-mail sont relevées ensuite par la visite nocturne habituelle (tools/lieux.py emails), jamais pour un indépendant.
-DIR_HOST = re.compile(r'(^|\.)(pagesjaunes|societe|pappers|infogreffe|verif|annuaire-entreprises|manageo|kompass|corporama|score3|lefigaro|google|bing|yelp|mappy|'
+DIR_HOST = re.compile(r'(^|\.)(pagesjaunes|societe|infonet|gralon|discogs|spectable|horaire24|inpi|helloasso|lesbonnesadresses|entreprises|dirigeants|bodacc|pappers|infogreffe|verif|annuaire-entreprises|manageo|kompass|corporama|score3|lefigaro|google|bing|yelp|mappy|'
                       r'tripadvisor|justacote|hoodspot|cylex|118712|118000|annuaire|linkedin|youtube|wikipedia|doctolib|leboncoin|vertexaisearch|indeed|starofservice|'
                       r'audiofanzine|studiomap|houzz|planity|lagazettedescommunes|data\.gouv|insee|entreprises\.lefigaro|dirigeants?)\.', re.I)
 SOCIAL = re.compile(r'(^|\.)(facebook\.com|instagram\.com)$', re.I)
