@@ -222,7 +222,7 @@ def run(minutes=40, villes=None):
     if not todo:   # toutes les zones vues : nouveau tour
         done = set(); seen = set(); todo = tasks
     print(f'{len(todo)} recherches à faire sur {len(tasks)}', flush=True)
-    found = kept = 0; stop = ''
+    found = kept = 0; stop = ''; batch = []
     pool = ThreadPoolExecutor(WORKERS)
     def save():
         if villes is None:
@@ -232,14 +232,15 @@ def run(minutes=40, villes=None):
         for kind, ville, var in todo:
             if time.time() > end: print('Durée atteinte : la suite au prochain passage.', flush=True); break
             label = (DEPT_NOMS.get(ville, ville) if kind == 'd' else ville) + f' ({var})'
+            batch = []
             try: cands = brave_cands(kind, ville, var)
             except B.Stop: raise
             except Exception as e: print(f'{label} : recherche impossible ({str(e)[:120]})', flush=True); continue
-            with_site = []
+            with_site = []; batch = []
             for c in cands:
                 site, host, _, _ = candidate(c)
                 h = zlib.crc32((host + (urllib.parse.urlsplit(site).path if SHARED_HOST.search(host or '') else '')).encode())
-                if site and h not in seen: seen.add(h); with_site.append((c, site, host))
+                if site and h not in seen: seen.add(h); batch.append(h); with_site.append((c, site, host))
             found += len(with_site)
             results = list(pool.map(lambda t: visit(*t), with_site))
             rows = [r for r in results if isinstance(r, dict)]
@@ -250,6 +251,7 @@ def run(minutes=40, villes=None):
             print(f'{label} : {len(cands)} résultats, {len(with_site)} sites lus, {len(rows)} lieux de répétition gardés', flush=True)
             save()
     except B.Stop as e:
+        seen.difference_update(batch)   # sites de la zone en cours pas analysés : relus au prochain passage
         stop = str(e); print(f'Arrêt : {stop}. Reprise au prochain passage.', flush=True)
     pool.shutdown(wait=True)
     save()
