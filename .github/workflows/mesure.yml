@@ -1,0 +1,32 @@
+name: Mesure de la vitesse du site
+# Lighthouse (performances, accessibilité, bonnes pratiques, référencement) sur quelques pages de jamhit.fr,
+# version téléphone puis ordinateur. Lancée à la main ; le résumé est dans le journal de la tâche.
+on:
+  workflow_dispatch:
+jobs:
+  mesure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Lighthouse
+        run: |
+          set +e
+          npm i -g lighthouse@12 >/dev/null 2>&1
+          PAGES="https://jamhit.fr/ https://jamhit.fr/tarifs/ https://jamhit.fr/fonctionnalites/prompteur-de-scene/ https://jamhit.fr/outils-gratuits/generateur-plan-de-scene/ https://jamhit.fr/studios-de-repetition/ https://jamhit.fr/studios-de-repetition/lyon-69/ https://jamhit.fr/blog/combien-vendre-son-concert/"
+          for mode in mobile desktop; do
+            for u in $PAGES; do
+              extra=""; [ "$mode" = desktop ] && extra="--preset=desktop"
+              lighthouse "$u" $extra --quiet --chrome-flags="--headless=new --no-sandbox" --output=json --output-path=r.json \
+                --only-categories=performance,accessibility,best-practices,seo >/dev/null 2>&1
+              node -e '
+                const r = require("./r.json"), c = r.categories, a = r.audits, n = k => a[k] && a[k].displayValue || "-";
+                const s = k => c[k] ? Math.round(c[k].score * 100) : "-";
+                console.log(`${process.argv[1].padEnd(8)} ${r.finalDisplayedUrl.replace("https://jamhit.fr","") || "/"}  perf ${s("performance")} · access ${s("accessibility")} · pratiques ${s("best-practices")} · SEO ${s("seo")}  |  LCP ${n("largest-contentful-paint")} · CLS ${n("cumulative-layout-shift")} · TBT ${n("total-blocking-time")} · poids ${n("total-byte-weight")}`);
+                const bad = Object.values(a).filter(x => x.score !== null && x.score < 0.9 && x.scoreDisplayMode === "binary" || (x.score !== null && x.score < 0.5 && x.details && x.details.type === "opportunity"));
+                for (const x of bad.slice(0, 8)) console.log("         - " + x.title + (x.displayValue ? " (" + x.displayValue + ")" : ""));
+              ' "$mode" || echo "$mode $u : mesure impossible"
+            done
+          done
