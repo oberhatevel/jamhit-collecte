@@ -37,7 +37,7 @@ BAD = re.compile(r'(^|\.)(facebook|instagram|youtube|tiktok|twitter|x|linkedin|s
                  r'mariages?|mariage|zankyou|1001|weddingpark|starofservice|animafac|groupe-musique|annuaire|agence|booking|kiwi|eventbrite|billetreduc|'
                  r'fnacspectacles|ticketmaster|seetickets|songkick|bandsintown|ouest-france|lefigaro|leparisien|actu|francebleu|20minutes|ladepeche|'
                  r'sudouest|letelegramme|lavoixdunord|estrepublicain|dna|midilibre|nicematin|varmatin|google|apple|amazon|discogs|allmusic|setlist|'
-                 r'musicme|universal|warner|sony|nostalgie|rtl|cherie|rfm|europe1|wix|jimdo)\.', re.I)
+                 r'musicme|universal|warner|sony|nostalgie|rtl|cherie|rfm|europe1|wix|jimdo|gigheaven|euroacts|tributeavenue|soundlightprod)\.', re.I)
 SOCIAL = re.compile(r'https?://(?:www\.|m\.)?(facebook\.com|instagram\.com|youtube\.com|tiktok\.com|soundcloud\.com|bandcamp\.com)/[^\s"\'<>]{2,120}', re.I)
 PAGES = re.compile(r'contact|booking|groupe|le-groupe|qui-sommes|bio|dates|concerts|agenda|mentions', re.I)
 TAG_RE = re.compile(r'<(script|style|noscript)\b.*?</\1>|<[^>]+>', re.S | re.I)
@@ -158,6 +158,81 @@ def visit(c):
     p = urllib.parse.urlsplit(root); root = f'{p.scheme}://{p.netloc}/'
     return band_of(info, c, emails, socials, root)
 
+def nkey(t):
+    import unicodedata
+    t = unicodedata.normalize('NFD', (t or '').lower()); t = ''.join(ch for ch in t if unicodedata.category(ch) != 'Mn')
+    t = re.sub(r"^(the|les|le|la|l')\s*", '', t)
+    return re.sub(r'[^a-z0-9]', '', t)
+
+def same_band(a, b):
+    """Même groupe : noms simplifiés égaux ou l'un contenu dans l'autre (au moins 4 caractères)."""
+    a, b = nkey(a), nkey(b)
+    if not a or not b: return False
+    return a == b or (min(len(a), len(b)) >= 4 and (a in b or b in a))
+
+def lead_prompt(text, title, ld):
+    return (f"On cherche le site officiel du groupe « {ld['name']} » ({ld.get('style') or 'groupe de reprises'}, {ld.get('place') or 'France'}). "
+            "Si ce texte n'est PAS le site de ce groupe précis, réponds {\"est_groupe\": false}.\n" + prompt(text, title))
+
+def lead_cands(ld, known):
+    """Site d'une piste : celui de la liste s'il est donné, sinon une recherche Brave sur le nom (résultat qui cite le nom)."""
+    if ld.get('site') and not BAD.search(host(ld['site'])): return [{'url': ld['site'], 'title': ld['name'], 'desc': ''}]
+    style = re.sub(r'\b(tribute|cover|band|groupe)\b', '', ld.get('style') or '', flags=re.I).strip(' /')
+    out = []
+    for r in B.search(f'"{ld["name"]}" {style} groupe', 10):
+        u = r['url']; h = host(u)
+        if not h or BAD.search(h): continue
+        if not same_band(ld['name'], r['title']) and nkey(ld['name']) not in nkey(h) and nkey(ld['name']) not in nkey(r['description']): continue
+        out.append({'url': u, 'title': r['title'], 'desc': r['description']})
+        if len(out) >= 3: break
+    return out
+
+def visit_lead(ld, c):
+    try:
+        text, emails, socials, final = read_site(c['url'])
+        if len(text) < 200: return None
+        info = S.json_in(S.gemini(lead_prompt(text, c['title'], ld)))
+    except B.Stop: raise
+    except Exception as e:
+        print(f"  {host(c['url'])} : {str(e)[:100]}", flush=True); return None
+    if not isinstance(info, dict) or info.get('est_groupe') is not True or not same_band(ld['name'], str(info.get('nom') or '')): return None
+    if not str(info.get('ville') or '').strip():   # ville de la liste (« Dinan, Bretagne » → Dinan)
+        info['ville'] = re.split(r'[,/(]', ld.get('place') or '')[0].strip()
+    if ld.get('kind') == 'tribute' and str(info.get('type') or '') != 'tribute': info['type'] = 'tribute'
+    root = final if final.startswith('http') else c['url']
+    p = urllib.parse.urlsplit(root); root = f'{p.scheme}://{p.netloc}/'
+    b = band_of(info, c, emails, socials, root)
+    if b and not b['socials'] and ld.get('social'): b['socials'] = [ld['social']]
+    return b
+
+def run_leads(end, known):
+    """Pistes des listes fournies (Administration → Prospection → Groupes) : une recherche chacune."""
+    try: leads = (api('bp-leads') or {}).get('leads') or []
+    except Exception as e: print(f'Pistes : lecture impossible ({e})', flush=True); return 0
+    if leads: print(f'{len(leads)} pistes à vérifier', flush=True)
+    n = 0
+    for ld in leads:
+        if time.time() > end: break
+        try: cs = lead_cands(ld, known)
+        except B.Stop: raise
+        except Exception as e: print(f"{ld['name']} : recherche impossible ({str(e)[:100]})", flush=True); continue
+        row = None
+        for c in cs:
+            row = visit_lead(ld, c)
+            if row: break
+        if row:
+            known.add(host(row['site']))
+            try: api('bp-import', {'bands': [row]}); n += 1
+            except Exception as e: print(f"{ld['name']} : envoi impossible ({e})", flush=True); continue
+            note = row['site'] + (' · adresse générique' if row.get('email') else ' · sans adresse générique')
+            api('bp-lead-done', {'id': ld['id'], 'status': 1, 'note': note})
+            print(f"{ld['name']} : trouvé ({note})", flush=True)
+        else:
+            why = 'aucun site trouvé' if not cs else 'site non confirmé (nom, ville ou code postal)'
+            api('bp-lead-done', {'id': ld['id'], 'status': 2 if not cs else 0, 'note': why})
+            print(f"{ld['name']} : {why}", flush=True)
+    return n
+
 def queries(done):
     """Recherches dans l'ordre : un tribute, une ville, un tribute… (jamais deux fois la même avant un nouveau tour)."""
     t = [('t', a, f'tribute {a} groupe france concert') for a in TRIBUTES]
@@ -177,8 +252,11 @@ def run(minutes=30):
     end = time.time() + minutes * 60
     cfg = api('bp-config') or {}
     target = int(cfg.get('target') or 100); have = int(cfg.get('with_email') or 0)
-    if have >= target: print(f'Objectif atteint ({have} groupes avec une adresse sur {target}) : rien à faire.', flush=True); return
     known = set(cfg.get('hosts') or [])
+    try: run_leads(end, known)
+    except B.Stop as e: print(f'Arrêt : {e}. Reprise au prochain passage.', flush=True); return
+    cfg = api('bp-config') or cfg; have = int(cfg.get('with_email') or 0)
+    if have >= target: print(f'Objectif atteint ({have} groupes avec une adresse sur {target}) : rien d\'autre à chercher.', flush=True); return
     done = set((L.api('kv-get', extra='&key=reprises:done') or {}).get('value') or [])
     todo, fresh = queries(done)
     if fresh: done = set()
