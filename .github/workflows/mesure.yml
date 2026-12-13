@@ -12,6 +12,8 @@ jobs:
         with:
           node-version: 22
       - name: Lighthouse
+        env:
+          DETAIL: '1'
         run: |
           set +e
           npm i -g lighthouse@12 >/dev/null 2>&1
@@ -27,6 +29,11 @@ jobs:
                 console.log(`${process.argv[1].padEnd(8)} ${r.finalDisplayedUrl.replace("https://jamhit.fr","") || "/"}  perf ${s("performance")} · access ${s("accessibility")} · pratiques ${s("best-practices")} · SEO ${s("seo")}  |  LCP ${n("largest-contentful-paint")} · CLS ${n("cumulative-layout-shift")} · TBT ${n("total-blocking-time")} · poids ${n("total-byte-weight")}`);
                 const bad = Object.values(a).filter(x => x.score !== null && x.score < 0.9 && x.scoreDisplayMode === "binary" || (x.score !== null && x.score < 0.5 && x.details && x.details.type === "opportunity"));
                 for (const x of bad.slice(0, 8)) console.log("         - " + x.title + (x.displayValue ? " (" + x.displayValue + ")" : ""));
+                if (process.env.DETAIL) for (const k of ["label-content-name-mismatch", "heading-order", "target-size", "bootup-time", "long-tasks", "uses-responsive-images", "render-blocking-resources", "mainthread-work-breakdown"]) {
+                  const x = a[k]; if (!x || !x.details || !x.details.items || !x.details.items.length || (x.score === 1 && !/bootup|long-tasks|mainthread/.test(k))) continue;
+                  console.log("         * " + k);
+                  for (const it of x.details.items.slice(0, 8)) console.log("             " + JSON.stringify({ n: it.node && (it.node.selector || "") + " " + (it.node.snippet || "").slice(0, 140), url: it.url, t: it.total || it.duration || it.wastedBytes || it.wastedMs, s: it.scripting, g: it.groupLabel }).slice(0, 330));
+                }
               ' "$mode" || echo "$mode $u : mesure impossible"
             done
           done
