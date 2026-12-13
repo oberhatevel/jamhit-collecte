@@ -37,7 +37,7 @@ BAD = re.compile(r'(^|\.)(facebook|instagram|youtube|tiktok|twitter|x|linkedin|s
                  r'mariages?|mariage|zankyou|1001|weddingpark|starofservice|animafac|groupe-musique|annuaire|agence|booking|kiwi|eventbrite|billetreduc|'
                  r'fnacspectacles|ticketmaster|seetickets|songkick|bandsintown|ouest-france|lefigaro|leparisien|actu|francebleu|20minutes|ladepeche|'
                  r'sudouest|letelegramme|lavoixdunord|estrepublicain|dna|midilibre|nicematin|varmatin|google|apple|amazon|discogs|allmusic|setlist|'
-                 r'musicme|universal|warner|sony|nostalgie|rtl|cherie|rfm|europe1|wix|jimdo|gigheaven|euroacts|tributeavenue|soundlightprod)\.', re.I)
+                 r'musicme|universal|warner|sony|nostalgie|rtl|cherie|rfm|europe1|wix|jimdo|gigheaven|euroacts|tributeavenue|soundlightprod|linkaband)\.', re.I)
 SOCIAL = re.compile(r'https?://(?:www\.|m\.)?(facebook\.com|instagram\.com|youtube\.com|tiktok\.com|soundcloud\.com|bandcamp\.com)/[^\s"\'<>]{2,120}', re.I)
 PAGES = re.compile(r'contact|booking|groupe|le-groupe|qui-sommes|bio|dates|concerts|agenda|mentions', re.I)
 TAG_RE = re.compile(r'<(script|style|noscript)\b.*?</\1>|<[^>]+>', re.S | re.I)
@@ -211,7 +211,8 @@ def visit_lead(ld, c):
     if not isinstance(info, dict) or info.get('est_groupe') is not True or not same_band(ld['name'], str(info.get('nom') or '')): return None
     if not name_in_host(ld['name'], final if final.startswith('http') else c['url']): return None   # plateforme, agence, club : pas le site du groupe
     if not str(info.get('ville') or '').strip():   # ville de la liste (« Dinan, Bretagne » → Dinan)
-        info['ville'] = re.split(r'[,/(]', ld.get('place') or '')[0].strip()
+        pl = ld.get('place') or ''
+        if not re.search(r'confirmer|^\s*france\b', pl, re.I): info['ville'] = re.split(r'[,/(—]', pl)[0].strip()
     if ld.get('kind') == 'tribute' and str(info.get('type') or '') != 'tribute': info['type'] = 'tribute'
     root = final if final.startswith('http') else c['url']
     p = urllib.parse.urlsplit(root); root = f'{p.scheme}://{p.netloc}/'
