@@ -156,7 +156,8 @@ def visit(c):
         print(f"  {host(c['url'])} : {str(e)[:100]}", flush=True); return None
     root = final if final.startswith('http') else c['url']
     p = urllib.parse.urlsplit(root); root = f'{p.scheme}://{p.netloc}/'
-    return band_of(info, c, emails, socials, root)
+    b = band_of(info, c, emails, socials, root)
+    return b if b and name_in_host(b['name'], root) else None
 
 def nkey(t):
     import unicodedata
@@ -169,6 +170,18 @@ def same_band(a, b):
     a, b = nkey(a), nkey(b)
     if not a or not b: return False
     return a == b or (min(len(a), len(b)) >= 4 and (a in b or b in a))
+
+STOP_TOK = {'the', 'les', 'des', 'and', 'tribute', 'band', 'groupe', 'cover', 'covers', 'coverband', 'live', 'show', 'music', 'musique', 'hommage', 'project',
+            'official', 'officiel', 'trio', 'duo', 'quartet', 'orchestre', 'orchestra', 'experience', 'legend', 'legende', 'story', 'spirit', 'forever', 'best', 'from'}
+
+def name_in_host(name, url):
+    """Le site est celui du groupe : un mot marquant de son nom (ou le nom entier) figure dans l'adresse (même règle que bp_name_in_host du serveur)."""
+    import unicodedata
+    h = nkey(host(url))
+    if not h: return False
+    if nkey(name) and nkey(name) in h: return True
+    t = unicodedata.normalize('NFD', (name or '').lower()); t = ''.join(ch for ch in t if unicodedata.category(ch) != 'Mn')
+    return any(len(w) >= 3 and w not in STOP_TOK and w in h for w in re.split(r'[^a-z0-9]+', t))
 
 def lead_prompt(text, title, ld):
     return (f"On cherche le site officiel du groupe « {ld['name']} » ({ld.get('style') or 'groupe de reprises'}, {ld.get('place') or 'France'}). "
@@ -196,6 +209,7 @@ def visit_lead(ld, c):
     except Exception as e:
         print(f"  {host(c['url'])} : {str(e)[:100]}", flush=True); return None
     if not isinstance(info, dict) or info.get('est_groupe') is not True or not same_band(ld['name'], str(info.get('nom') or '')): return None
+    if not name_in_host(ld['name'], final if final.startswith('http') else c['url']): return None   # plateforme, agence, club : pas le site du groupe
     if not str(info.get('ville') or '').strip():   # ville de la liste (« Dinan, Bretagne » → Dinan)
         info['ville'] = re.split(r'[,/(]', ld.get('place') or '')[0].strip()
     if ld.get('kind') == 'tribute' and str(info.get('type') or '') != 'tribute': info['type'] = 'tribute'

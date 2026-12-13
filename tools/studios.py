@@ -29,16 +29,16 @@ LITE = os.environ.get('GEMINI_LITE_MODEL', '').strip() or 'gemini-flash-lite-lat
 GEN = 'https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={k}'
 
 # Préfectures et grandes villes (une recherche par ville ; l'état serveur « studios:done » évite de refaire les mêmes)
-VILLES = ('Paris Marseille Lyon Toulouse Nice Nantes Montpellier Strasbourg Bordeaux Lille Rennes Reims Toulon Saint-Étienne Le Havre Grenoble Dijon Angers '
-          'Nîmes Villeurbanne Clermont-Ferrand Le Mans Aix-en-Provence Brest Tours Amiens Limoges Annecy Perpignan Boulogne-Billancourt Metz Besançon Orléans '
-          'Rouen Mulhouse Caen Nancy Argenteuil Montreuil Saint-Denis Roubaix Tourcoing Avignon Nanterre Créteil Poitiers Versailles Pau Colmar La Rochelle '
+VILLES = [v.replace('_', ' ') for v in ('Paris Marseille Lyon Toulouse Nice Nantes Montpellier Strasbourg Bordeaux Lille Rennes Reims Toulon Saint-Étienne Le_Havre Grenoble Dijon Angers '
+          'Nîmes Villeurbanne Clermont-Ferrand Le_Mans Aix-en-Provence Brest Tours Amiens Limoges Annecy Perpignan Boulogne-Billancourt Metz Besançon Orléans '
+          'Rouen Mulhouse Caen Nancy Argenteuil Montreuil Saint-Denis Roubaix Tourcoing Avignon Nanterre Créteil Poitiers Versailles Pau Colmar La_Rochelle '
           'Calais Cannes Antibes Béziers Saint-Nazaire Bourges Quimper Valence Troyes Chambéry Niort Lorient Vannes Saint-Brieuc Saint-Malo Laval Cholet '
-          'La Roche-sur-Yon Angoulême Bayonne Tarbes Albi Agen Montauban Périgueux Brive-la-Gaillarde Châteauroux Blois Chartres Évreux Cherbourg-en-Cotentin '
+          'La_Roche-sur-Yon Angoulême Bayonne Tarbes Albi Agen Montauban Périgueux Brive-la-Gaillarde Châteauroux Blois Chartres Évreux Cherbourg-en-Cotentin '
           'Alençon Saint-Lô Beauvais Arras Dunkerque Valenciennes Douai Charleville-Mézières Châlons-en-Champagne Épinal Belfort Mâcon Chalon-sur-Saône '
-          'Auxerre Nevers Moulins Vichy Aurillac Le Puy-en-Velay Rodez Cahors Montluçon Gap Digne-les-Bains Ajaccio Bastia Carcassonne Foix Auch Mont-de-Marsan '
+          'Auxerre Nevers Moulins Vichy Aurillac Le_Puy-en-Velay Rodez Cahors Montluçon Gap Digne-les-Bains Ajaccio Bastia Carcassonne Foix Auch Mont-de-Marsan '
           'Guéret Tulle Saint-Quentin Laon Soissons Melun Évry-Courcouronnes Cergy Pontoise Bobigny Mantes-la-Jolie Lens Bourg-en-Bresse Privas Lons-le-Saunier '
           'Vesoul Chaumont Bar-le-Duc Thionville Haguenau Annemasse Thonon-les-Bains Sète Narbonne Arles Fréjus Hyères Draguignan Pointe-à-Pitre Fort-de-France '
-          'Cayenne Saint-Denis-de-la-Réunion Mamoudzou').split()
+          'Cayenne Saint-Denis-de-la-Réunion Mamoudzou').split()]
 
 def gemini(prompt, lite=True, tries=3):
     """Appel de Gemini SANS recherche web (réponse en texte), compté dans le plafond du jour (brave.Budget) ; modèle « lite »
@@ -80,7 +80,7 @@ DEPT_NOMS = {'01': 'Ain', '02': 'Aisne', '03': 'Allier', '04': 'Alpes-de-Haute-P
     '90': 'Territoire de Belfort', '91': 'Essonne', '92': 'Hauts-de-Seine', '93': 'Seine-Saint-Denis', '94': 'Val-de-Marne', '95': "Val-d'Oise",
     '971': 'Guadeloupe', '972': 'Martinique', '973': 'Guyane', '974': 'La Réunion', '976': 'Mayotte'}
 # Villes moyennes (09/12/2026, « augmente le nombre de lieux, priorité aux studios ») : une seule recherche combinée chacune
-VILLES_MOYENNES = ("Saint-Maur-des-Fossés Aubervilliers Asnières-sur-Seine Colombes Vitry-sur-Seine Courbevoie Rueil-Malmaison Champigny-sur-Marne "
+VILLES_MOYENNES = [v.replace('_', ' ') for v in ("Saint-Maur-des-Fossés Aubervilliers Asnières-sur-Seine Colombes Vitry-sur-Seine Courbevoie Rueil-Malmaison Champigny-sur-Marne "
     "Aulnay-sous-Bois Ivry-sur-Seine Levallois-Perret Issy-les-Moulineaux Noisy-le-Grand Antony Clichy Sarcelles Villejuif Massy Corbeil-Essonnes "
     "Sartrouville Saint-Germain-en-Laye Poissy Meaux Chelles Pontault-Combault Pessac Mérignac Talence Bègles Vénissieux Vaulx-en-Velin Bron "
     "Saint-Priest Caluire-et-Cuire Martigues Aubagne La_Seyne-sur-Mer Salon-de-Provence Istres Grasse Cagnes-sur-Mer Menton Saint-Herblain Rezé "
@@ -92,7 +92,7 @@ VILLES_MOYENNES = ("Saint-Maur-des-Fossés Aubervilliers Asnières-sur-Seine Col
     "Issoire Saumur Sablé-sur-Sarthe Les_Sables-d'Olonne Challans Ancenis Redon Pontivy Auray Quimperlé Landerneau Dinan Lamballe "
     "Hénin-Beaumont Haguenau Saint-Louis Guebwiller Épinay-sur-Seine Bondy Le_Blanc-Mesnil Rosny-sous-Bois Gennevilliers Nogent-sur-Marne "
     "Saint-Ouen-sur-Seine Pantin Bagnolet Fontenay-sous-Bois Vincennes Montrouge Malakoff Saint-Quentin-en-Yvelines Évry Les_Mureaux "
-    "Saint-Paul Saint-Pierre Le_Tampon Le_Lamentin Les_Abymes Kourou").replace('_', ' ').split()
+    "Saint-Paul Saint-Pierre Le_Tampon Le_Lamentin Les_Abymes Kourou").split()]
 # Grandes villes découpées : une recherche par groupe d'arrondissements (beaucoup de studios, une seule liste n'en donne que quelques-uns)
 ARRONDISSEMENTS = (['Paris %s' % a for a in ('1er 2e 3e 4e', '5e 6e 7e', '8e 9e 10e', '11e 12e', '13e 14e', '15e 16e', '17e 18e', '19e 20e')]
                    + ['Lyon %s' % a for a in ('1er 2e 3e 4e', '5e 6e 7e', '8e 9e')] + ['Marseille %s' % a for a in ('1er à 7e', '8e à 12e', '13e à 16e')])
