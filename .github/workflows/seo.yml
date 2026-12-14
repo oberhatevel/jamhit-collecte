@@ -1,0 +1,41 @@
+# Pilote SEO de JamHit (14/12/2026) : chaque lundi, données de Google Search Console (28 derniers jours) ; une fois par mois,
+# suggestions de Google sur ~60 expressions de départ ; classement des recherches nouvelles par Gemini « lite » (plafond du
+# jour commun, tools/brave.py). Résultats envoyés à https://jamhit.fr/api/seo.php ; rien n'est écrit dans le dépôt.
+# Secrets : COLLECTE_TOKEN, GEMINI_API_KEY, GSC_KEY (clé JSON d'un compte de service Google Cloud ajouté en lecture dans
+# Search Console). Variable facultative : GSC_SITE (défaut sc-domain:jamhit.fr, puis https://jamhit.fr/).
+name: Pilote SEO
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "tout (Search Console + suggestions si plus d'un mois + classement), gsc, suggest (forcer), classer"
+        default: 'tout'
+permissions:
+  contents: read
+concurrency:
+  group: seo
+  cancel-in-progress: false
+jobs:
+  seo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pilote SEO
+        env:
+          COLLECTE_TOKEN: ${{ secrets.COLLECTE_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          GEMINI_LITE_MODEL: ${{ vars.GEMINI_LITE_MODEL }}
+          AI_DAY: ${{ vars.AI_DAY }}
+          BRAVE_DAY: ${{ vars.BRAVE_DAY }}
+          GSC_KEY: ${{ secrets.GSC_KEY }}
+          GSC_SITE: ${{ vars.GSC_SITE }}
+          MODE: ${{ github.event.inputs.mode || 'tout' }}
+        run: |
+          export JAMHIT_TOKEN=$(printf '%s' "$COLLECTE_TOKEN" | tr -d '[:space:]')
+          if [ ${#JAMHIT_TOKEN} -lt 24 ]; then echo "::warning::Secret COLLECTE_TOKEN absent ou trop court."; exit 0; fi
+          echo "::add-mask::$JAMHIT_TOKEN"
+          python3 tools/seo.py "$MODE"

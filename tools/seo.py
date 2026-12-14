@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Pilote SEO de JamHit (14/12/2026) : collecte des données de référencement, envoyées à https://jamhit.fr/api/seo.php.
+
+  python3 tools/seo.py gsc       Search Console : requêtes × pages des 28 derniers jours (chaque semaine)
+  python3 tools/seo.py suggest   suggestions de Google sur ~60 expressions de départ (une fois par mois)
+  python3 tools/seo.py classer   classement par Gemini « lite » des requêtes nouvelles (intention, proximité avec JamHit)
+  python3 tools/seo.py tout      les trois (suggestions seulement si la dernière date de plus de 25 jours)
+
+Search Console : compte de service Google Cloud (secret GSC_KEY = fichier JSON de la clé, ajouté comme utilisateur
+« restreint » de la propriété), propriété GSC_SITE (défaut « sc-domain:jamhit.fr », puis « https://jamhit.fr/ »).
+Jeton signé avec openssl (aucune bibliothèque à installer). Aucune donnée personnelle : requêtes agrégées par Google.
+Coût : API Search Console et suggestions gratuites ; Gemini lite ≈ quelques centimes par mois (plafond du jour commun)."""
+import base64, datetime, hashlib, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lieux as L      # noqa: E402  (appel du serveur avec le jeton de la collecte : L.TOKEN)
+
+API = os.environ.get('JAMHIT_SEO_API', 'https://jamhit.fr/api/seo.php')
+UA = 'JamHit-SEO/1.0 (+https://jamhit.fr/contact/)'
+
+# Expressions de départ : les fonctions de JamHit et les besoins des musiciens qui jouent en live (≈ 60)
+SEEDS = ['application groupe de musique', 'logiciel gestion groupe musique', 'application musicien', 'gérer un groupe de musique', 'organiser une répétition',
+    'planning répétition groupe', 'sondage date répétition', 'setlist', 'créer une setlist', 'durée setlist concert', 'application setlist', 'prompteur paroles',
+    'prompteur concert', 'prompteur chanteur', 'tablette sur scène paroles', 'pédale tourne page', 'paroles et accords', 'chordpro', 'transposer accords',
+    'grille d\'accords', 'plan de scène', 'stage plot', 'fiche technique groupe', 'fiche technique concert', 'patch son concert', 'rider technique',
+    'feuille de route concert', 'planning plateau concert', 'contrat de cession', 'devis concert', 'facture concert musicien', 'cachet musicien',
+    'partager cachet groupe', 'caisse commune groupe', 'association groupe de musique', 'statuts association musique', 'guso', 'intermittent du spectacle musicien',
+    'studio de répétition', 'local de répétition', 'louer studio répétition', 'salle de concert', 'bar concert groupe', 'trouver des dates de concert',
+    'démarcher salles de concert', 'festival de musique', 'proposer son groupe festival', 'groupe de reprises', 'tribute band', 'répertoire groupe de reprises',
+    'backing tracks', 'jouer avec des backing tracks', 'métronome en ligne', 'boîte à rythmes en ligne', 'sonomètre en ligne', 'accordeur en ligne',
+    'trouver un musicien', 'recruter un batteur', 'musicien remplaçant', 'chanteur cherche groupe']
+MODIFS = ['', 'gratuit', 'application', 'comment', 'pdf', 'exemple', 'en ligne', 'logiciel']
+
+
+def server(action, payload=None, extra=''):
+    data = json.dumps(payload).encode() if payload is not None else None
+    for t in range(4):
+        try:
+            body, _, _, _ = L.http(f'{API}?a={action}{extra}', data, 120, {'X-Cron-Token': L.TOKEN, **({'Content-Type': 'application/json'} if data else {})})
+            return json.loads(body)
+        except Exception as e:
+            if t == 3: raise
+            print(f'  serveur : {str(e)[:120]}, nouvel essai', flush=True); time.sleep(10 * (t + 1))
+
+
+# ---------- Search Console ----------
+def b64(b): return base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+
+def gsc_token(key):
+    """Jeton d'accès OAuth du compte de service (JWT RS256 signé par openssl), lecture seule."""
+    now = int(time.time())
+    head = b64(json.dumps({'alg': 'RS256', 'typ': 'JWT'}).encode())
+    claim = b64(json.dumps({'iss': key['client_email'], 'scope': 'https://www.googleapis.com/auth/webmasters.readonly',
+        'aud': key.get('token_uri', 'https://oauth2.googleapis.com/token'), 'iat': now, 'exp': now + 3600}).encode())
+    with tempfile.NamedTemporaryFile('w', suffix='.pem', delete=False) as f:
+        f.write(key['private_key']); pem = f.name
+    try:
+        sig = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', pem], input=f'{head}.{claim}'.encode(), capture_output=True, check=True).stdout
+    finally:
+        os.unlink(pem)
+    jwt = f'{head}.{claim}.{b64(sig)}'
+    data = urllib.parse.urlencode({'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion': jwt}).encode()
+    req = urllib.request.Request(key.get('token_uri', 'https://oauth2.googleapis.com/token'), data=data, headers={'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read())['access_token']
+
+def gsc_query(tok, site, start, end, start_row):
+    url = 'https://www.googleapis.com/webmasters/v3/sites/' + urllib.parse.quote(site, safe='') + '/searchAnalytics/query'
+    body = {'startDate': start, 'endDate': end, 'dimensions': ['query', 'page'], 'rowLimit': 25000, 'startRow': start_row, 'dataState': 'final'}
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json', 'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read()).get('rows', [])
+
+def run_gsc():
+    raw = os.environ.get('GSC_KEY', '').strip()
+    if not raw:
+        print('Search Console : secret GSC_KEY absent (compte de service Google Cloud) : relevé ignoré. Voir Administration → Référencement.'); return False
+    try: key = json.loads(raw)
+    except ValueError: print('Search Console : GSC_KEY n\'est pas un fichier JSON de clé de compte de service.'); return False
+    tok = gsc_token(key)
+    end = datetime.date.today() - datetime.timedelta(days=3); start = end - datetime.timedelta(days=27)
+    sites = [os.environ['GSC_SITE']] if os.environ.get('GSC_SITE') else ['sc-domain:jamhit.fr', 'https://jamhit.fr/']
+    rows, site, err = None, '', ''
+    for s in sites:
+        try:
+            rows = []; n = 0
+            while True:
+                part = gsc_query(tok, s, start.isoformat(), end.isoformat(), n)
+                rows += part; n += len(part)
+                if len(part) < 25000: break
+            site = s; break
+        except urllib.error.HTTPError as e:
+            err = f'{s} : HTTP {e.code} {e.read()[:200]!r}'; rows = None
+    if rows is None:
+        print('Search Console : accès refusé.', err, '— vérifiez que l\'adresse du compte de service est ajoutée dans Search Console (Paramètres → Utilisateurs et autorisations).'); return False
+    out = [{'q': r['keys'][0], 'page': r['keys'][1], 'clicks': int(r.get('clicks', 0)), 'impr': int(r.get('impressions', 0)), 'pos': round(float(r.get('position', 0)), 2)} for r in rows]
+    for i in range(0, max(1, len(out)), 2000):
+        server('gsc-import', {'snap': end.isoformat(), 'rows': out[i:i + 2000], 'first': i == 0})
+    tot_i = sum(r['impr'] for r in out); tot_c = sum(r['clicks'] for r in out)
+    print(f'Search Console ({site}) du {start} au {end} : {len(out)} lignes requête × page, {tot_i} impressions, {tot_c} clics.')
+    return True
+
+
+# ---------- Suggestions de Google ----------
+def suggest(q):
+    url = 'https://suggestqueries.google.com/complete/search?client=firefox&hl=fr&gl=fr&q=' + urllib.parse.quote(q)
+    req = urllib.request.Request(url, headers={'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        j = json.loads(r.read().decode(r.headers.get_content_charset() or 'utf-8', 'replace'))
+    return [s for s in (j[1] if isinstance(j, list) and len(j) > 1 else []) if isinstance(s, str)]
+
+def run_suggest(force=False):
+    st = server('state', extra='&k2=suggest') or {}
+    last = (st.get('v') or {}).get('at', 0)
+    if not force and time.time() - last < 25 * 86400:
+        print(f'Suggestions : dernier passage il y a {int((time.time() - last) / 86400)} jours (une fois par mois) : ignoré.'); return []
+    found = {}
+    for seed in SEEDS:
+        base = set(w for w in seed.lower().split() if len(w) > 3)
+        for m in MODIFS:
+            q = (m + ' ' + seed).strip() if m in ('comment',) else (seed + ' ' + m).strip()
+            try:
+                for s in suggest(q):
+                    s = ' '.join(s.lower().split())
+                    if s not in found and (not base or base & set(s.split())): found[s] = seed
+            except Exception as e:
+                print(f'  suggestion « {q} » : {str(e)[:100]}', flush=True)
+            time.sleep(1.2)   # poli : une requête par seconde environ
+    print(f'Suggestions : {len(found)} expressions trouvées depuis {len(SEEDS)} expressions de départ.')
+    server('state-set', {'k': 'suggest', 'v': {'at': int(time.time()), 'n': len(found)}})
+    return [{'q': q, 'seed': s, 'src': 'suggest'} for q, s in found.items()]
+
+
+# ---------- Classement par Gemini lite ----------
+PROMPT = """Tu classes des recherches Google pour JamHit, application française pour musiciens et groupes qui jouent en live :
+répétitions (agenda, sondages), répertoire (paroles et accords, ChordPro, transposition), setlists, prompteur de scène, backing tracks,
+plan de scène et fiche technique, caisse commune et cachets, devis, contrats et factures, annuaires des studios de répétition, salles de concert,
+festivals, groupes, musiciens et professionnels, outils gratuits (métronome, boîte à rythmes, sonomètre, accordeur, plan de scène, fiche technique,
+setlist, transposeur, feuille de route, planning de plateau, statuts d'association).
+Pour chaque recherche donne :
+- "intent" : "info" (question, conseil), "outil" (veut un outil gratuit), "produit" (cherche une application ou un logiciel), "local" (cherche un lieu près de chez lui), "autre" ;
+- "rel" : 0 à 10, utilité d'une page de JamHit pour cette personne (10 = une fonction de JamHit y répond exactement ; 0 = sans rapport, ex. paroles d'une chanson précise, marque, personne célèbre).
+Réponds UNIQUEMENT par une liste JSON : [{"q": "…", "intent": "…", "rel": 7}, …], dans le même ordre.
+Recherches :
+"""
+
+def run_classer(extra):
+    import studios as S   # appel de Gemini lite, plafond du jour commun (brave.Budget)
+    known = server('kw-known')
+    done = set(known.get('known', []))
+    import hashlib
+    h = lambda q: hashlib.sha1(' '.join(q.lower().split())[:190].encode()).hexdigest()
+    todo = [x for x in extra if h(x['q']) not in done] + [{'q': q, 'src': 'gsc', 'seed': ''} for q in known.get('gsc', [])]
+    seen = set(); items = []
+    for x in todo:
+        if x['q'] in seen: continue
+        seen.add(x['q']); items.append(x)
+    print(f'Classement : {len(items)} recherches nouvelles à classer.')
+    out = []
+    for i in range(0, len(items), 80):
+        lot = items[i:i + 80]
+        try:
+            j = S.json_in(S.gemini(PROMPT + '\n'.join('- ' + x['q'] for x in lot)))
+        except Exception as e:
+            print(f'  Gemini : {str(e)[:150]} : arrêt du classement pour aujourd\'hui.'); break
+        by = {str(r.get('q', '')).lower().strip(): r for r in (j or []) if isinstance(r, dict)}
+        for k, x in enumerate(lot):
+            r = by.get(x['q']) or ((j or [None] * len(lot))[k] if j and len(j) == len(lot) else None)
+            if isinstance(r, dict): out.append({'q': x['q'], 'seed': x.get('seed', ''), 'src': x.get('src', 'suggest'), 'intent': r.get('intent', 'autre'), 'rel': r.get('rel', 0)})
+        if len(out) >= 400: server('kw-import', {'items': out}); out = []
+    if out: server('kw-import', {'items': out})
+    print('Classement terminé.')
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else 'tout'
+    if not L.TOKEN: print('JAMHIT_TOKEN absent : rien envoyé.'); return 1
+    sug = []
+    if mode in ('gsc', 'tout'): run_gsc()
+    if mode in ('suggest', 'tout'): sug = run_suggest(force=(mode == 'suggest'))
+    if mode in ('classer', 'tout', 'suggest'): run_classer(sug)
+    stats = server('stats')
+    print('Bilan :', json.dumps({k: stats.get(k) for k in ('snap', 'kw')}, ensure_ascii=False), '· relevés :', len(stats.get('trend', [])))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

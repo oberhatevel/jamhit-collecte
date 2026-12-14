@@ -11,4 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - run: curl -fsS -m 90 https://jamhit.fr/api/cron.php
+      # jeton de la collecte dans un en-tête (le serveur refuse un passage sans jeton depuis le 14/12/2026)
+      - env:
+          COLLECTE_TOKEN: ${{ secrets.COLLECTE_TOKEN }}
+        run: curl -fsS -m 90 -H "X-Cron-Token: $(printf '%s' "$COLLECTE_TOKEN" | tr -d '[:space:]')" https://jamhit.fr/api/cron.php

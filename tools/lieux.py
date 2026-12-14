@@ -78,7 +78,7 @@ def api(action, payload=None, extra='', tries=4):
     data = json.dumps(payload).encode() if payload is not None else None
     for t in range(tries):
         try:
-            body, _, _, _ = http(f'{API}?a={action}&k={urllib.parse.quote(TOKEN)}{extra}', data, 120, {'Content-Type': 'application/json'} if data else None)
+            body, _, _, _ = http(f'{API}?a={action}{extra}', data, 120, {'X-Cron-Token': TOKEN, **({'Content-Type': 'application/json'} if data else {})})
             return json.loads(body)
         except Exception as e:
             if t == tries - 1: raise

@@ -38,7 +38,7 @@ jobs:
           export JAMHIT_TOKEN=$(printf '%s' "$COLLECTE_TOKEN" | tr -d '[:space:]')
           if [ ${#JAMHIT_TOKEN} -lt 24 ]; then echo "::warning::Secret COLLECTE_TOKEN absent ou trop court."; exit 0; fi
           echo "::add-mask::$JAMHIT_TOKEN"
-          code=$(curl -s -o /dev/null -w '%{http_code}' "https://jamhit.fr/api/venues.php?a=stats&k=$JAMHIT_TOKEN")
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "X-Cron-Token: $JAMHIT_TOKEN" "https://jamhit.fr/api/venues.php?a=stats")
           if [ "$code" != 200 ]; then echo "::error::Jeton de la collecte refusé par jamhit.fr (HTTP $code)."; exit 1; fi
           python3 tools/studios.py --minutes "$MINUTES" || echo "::warning::agent des studios interrompu (reprise au prochain passage)"
           # adresses e-mail publiques des studios trouvés (prospection) : visite de leurs sites
