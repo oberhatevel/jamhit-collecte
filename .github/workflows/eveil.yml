@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4 (épinglée : audit du 14/12/2026)
       - run: |
           date -u +%Y-%m-%d > .derniere-activite
           git config user.name "github-actions[bot]"

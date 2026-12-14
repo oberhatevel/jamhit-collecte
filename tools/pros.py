@@ -310,7 +310,7 @@ def run_coords(minutes, batch=20):
                 for x in items:
                     try: g = brave_coords(x)
                     except B.Stop: raise
-                    except Exception as e: print(f"  {x['name']} : recherche impossible ({str(e)[:80]})", flush=True); g = {}
+                    except Exception as e: print(f"  fiche {x.get('id', '?')} : recherche impossible ({str(e)[:80]})", flush=True); g = {}
                     out.append(coord_one(x, g))
                 r = L.api('pros-coords', {'results': out})
                 total += len(out); found += r.get('found', 0)
