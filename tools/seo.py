@@ -90,8 +90,16 @@ def run_gsc():
                 if len(part) < 25000: break
             site = s; break
         except urllib.error.HTTPError as e:
-            err = f'{s} : HTTP {e.code} {e.read()[:200]!r}'; rows = None
+            err += f' {s} : HTTP {e.code} ;'; rows = None
     if rows is None:
+        # propriétés auxquelles le compte de service a vraiment accès (diagnostic)
+        try:
+            req = urllib.request.Request('https://www.googleapis.com/webmasters/v3/sites', headers={'Authorization': 'Bearer ' + tok, 'User-Agent': UA})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                acc = [f"{x.get('siteUrl')} ({x.get('permissionLevel')})" for x in json.loads(r.read()).get('siteEntry', [])]
+            print('Search Console : propriétés accessibles à ce compte de service :', ', '.join(acc) or 'aucune', '· adresse du compte :', key.get('client_email', '?'))
+        except Exception as e:
+            print('Search Console : liste des propriétés illisible :', str(e)[:120])
         print('Search Console : accès refusé.', err, '— vérifiez que l\'adresse du compte de service est ajoutée dans Search Console (Paramètres → Utilisateurs et autorisations).'); return False
     out = [{'q': r['keys'][0], 'page': r['keys'][1], 'clicks': int(r.get('clicks', 0)), 'impr': int(r.get('impressions', 0)), 'pos': round(float(r.get('position', 0)), 2)} for r in rows]
     for i in range(0, max(1, len(out)), 2000):
