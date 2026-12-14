@@ -46,11 +46,11 @@ def server(action, payload=None, extra=''):
 # ---------- Search Console ----------
 def b64(b): return base64.urlsafe_b64encode(b).rstrip(b'=').decode()
 
-def gsc_token(key):
+def gsc_token(key, scope='https://www.googleapis.com/auth/webmasters.readonly'):
     """Jeton d'accès OAuth du compte de service (JWT RS256 signé par openssl), lecture seule."""
     now = int(time.time())
     head = b64(json.dumps({'alg': 'RS256', 'typ': 'JWT'}).encode())
-    claim = b64(json.dumps({'iss': key['client_email'], 'scope': 'https://www.googleapis.com/auth/webmasters.readonly',
+    claim = b64(json.dumps({'iss': key['client_email'], 'scope': scope,
         'aud': key.get('token_uri', 'https://oauth2.googleapis.com/token'), 'iat': now, 'exp': now + 3600}).encode())
     with tempfile.NamedTemporaryFile('w', suffix='.pem', delete=False) as f:
         f.write(key['private_key']); pem = f.name
@@ -70,6 +70,30 @@ def gsc_query(tok, site, start, end, start_row):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json', 'User-Agent': UA})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read()).get('rows', [])
+
+# ---------- Vérification du site par le compte de service (14/12/2026) ----------
+# Quand Search Console refuse d'ajouter l'adresse du compte de service (« e-mail introuvable »), le compte prouve lui-même
+# qu'il gère https://jamhit.fr/ par l'API Site Verification (méthode « fichier ») : verif-token donne le nom du fichier
+# googleXXXX.html à mettre en ligne à la racine du site, verif le fait vérifier ; le compte devient propriétaire de la
+# propriété https://jamhit.fr/ et lit ensuite ses données (lecture seule pour le relevé). API « Site Verification » à activer.
+SV = 'https://www.googleapis.com/siteVerification/v1/'
+def run_verif(step):
+    key = json.loads(os.environ.get('GSC_KEY', '') or '{}')
+    if not key: print('GSC_KEY absent.'); return 1
+    tok = gsc_token(key, 'https://www.googleapis.com/auth/siteverification')
+    site = {'type': 'SITE', 'identifier': os.environ.get('GSC_VERIF_SITE', 'https://jamhit.fr/')}
+    def call(url, body):
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json', 'User-Agent': UA})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r: return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e: return e.code, e.read().decode('utf-8', 'replace')[:400]
+    if step == 'verif-token':
+        st, r = call(SV + 'token', {'site': site, 'verificationMethod': 'FILE'})
+        print('Vérification, fichier à mettre en ligne :', st, r if st != 200 else f"FICHIER={r.get('token')} (contenu : « google-site-verification: {r.get('token')} »)")
+        return 0 if st == 200 else 1
+    st, r = call(SV + 'webResource?verificationMethod=FILE', {'site': site})
+    print('Vérification du site par le compte de service :', st, r if st != 200 else 'réussie, propriétaires : ' + ', '.join(r.get('owners', [])))
+    return 0 if st == 200 else 1
 
 def run_gsc():
     raw = os.environ.get('GSC_KEY', '').strip()
@@ -182,6 +206,7 @@ def run_classer(extra):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else 'tout'
+    if mode in ('verif-token', 'verif'): return run_verif(mode)
     if not L.TOKEN: print('JAMHIT_TOKEN absent : rien envoyé.'); return 1
     sug = []
     if mode in ('gsc', 'tout'): run_gsc()
