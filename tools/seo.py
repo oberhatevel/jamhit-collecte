@@ -93,7 +93,15 @@ def run_verif(step):
         return 0 if st == 200 else 1
     st, r = call(SV + 'webResource?verificationMethod=FILE', {'site': site})
     print('Vérification du site par le compte de service :', st, r if st != 200 else 'réussie, propriétaires : ' + ', '.join(r.get('owners', [])))
-    return 0 if st == 200 else 1
+    if st != 200: return 1
+    # propriété ajoutée à la liste Search Console du compte (sites.add) : sans elle, la propriété vérifiée n'y apparaît pas
+    tok2 = gsc_token(key, 'https://www.googleapis.com/auth/webmasters')
+    url = 'https://www.googleapis.com/webmasters/v3/sites/' + urllib.parse.quote(site['identifier'], safe='')
+    req = urllib.request.Request(url, data=b'', method='PUT', headers={'Authorization': 'Bearer ' + tok2, 'User-Agent': UA})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r2: print('Search Console : propriété ajoutée au compte :', r2.status)
+    except urllib.error.HTTPError as e: print('Search Console : ajout de la propriété :', e.code, e.read().decode('utf-8', 'replace')[:300]); return 1
+    return 0
 
 def run_gsc():
     raw = os.environ.get('GSC_KEY', '').strip()
