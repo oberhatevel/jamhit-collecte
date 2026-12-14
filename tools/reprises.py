@@ -100,7 +100,7 @@ def prompt(text, title):
             " \"nom\": \"nom du groupe\", \"ville\": \"ville où le groupe est basé\", \"code_postal\": \"5 chiffres si le texte le donne, sinon vide\","
             " \"departement\": \"numéro du département si le texte le donne, sinon vide\", \"styles\": [\"2 à 3 styles\"],"
             " \"accroche\": \"UNE phrase courte et chaleureuse pour commencer un e-mail au groupe, qui cite un fait précis tiré du texte"
-            " (formation, répertoire, type de soirées, ancienneté) ; vouvoiement ; jamais de compliment inventé ; 200 caractères au plus\"}\n"
+            " (formation, répertoire, type de soirées, ancienneté) ; écrite à la première personne du singulier par Yann, seul (je, j'ai découvert…), jamais « nous », « notre » ni « on » ; sans aucune salutation (pas de « Bonjour », le message en contient déjà un) ; vouvoiement ; jamais de compliment inventé ; 200 caractères au plus\"}\n"
             "N'invente rien d'absent du texte (laisse vide).\n\nTexte :\n" + text[:12000])
 
 def place(info):
