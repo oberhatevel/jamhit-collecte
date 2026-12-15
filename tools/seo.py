@@ -81,22 +81,25 @@ def run_verif(step):
     key = json.loads(os.environ.get('GSC_KEY', '') or '{}')
     if not key: print('GSC_KEY absent.'); return 1
     tok = gsc_token(key, 'https://www.googleapis.com/auth/siteverification')
-    site = {'type': 'SITE', 'identifier': os.environ.get('GSC_VERIF_SITE', 'https://jamhit.fr/')}
+    dns = step.startswith('verif-dns')   # propriété « Domaine » (sc-domain:jamhit.fr) : enregistrement TXT chez OVH (15/12/2026)
+    site = {'type': 'INET_DOMAIN', 'identifier': 'jamhit.fr'} if dns else {'type': 'SITE', 'identifier': os.environ.get('GSC_VERIF_SITE', 'https://jamhit.fr/')}
+    meth = 'DNS_TXT' if dns else 'FILE'
     def call(url, body):
         req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json', 'User-Agent': UA})
         try:
             with urllib.request.urlopen(req, timeout=60) as r: return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e: return e.code, e.read().decode('utf-8', 'replace')[:400]
-    if step == 'verif-token':
-        st, r = call(SV + 'token', {'site': site, 'verificationMethod': 'FILE'})
-        print('Vérification, fichier à mettre en ligne :', st, r if st != 200 else f"FICHIER={r.get('token')} (contenu : « google-site-verification: {r.get('token')} »)")
+    if step in ('verif-token', 'verif-dns-token'):
+        st, r = call(SV + 'token', {'site': site, 'verificationMethod': meth})
+        if dns: print('Vérification, enregistrement DNS TXT à ajouter sur jamhit.fr :', st, r if st != 200 else f"TXT={r.get('token')}")
+        else: print('Vérification, fichier à mettre en ligne :', st, r if st != 200 else f"FICHIER={r.get('token')} (contenu : « google-site-verification: {r.get('token')} »)")
         return 0 if st == 200 else 1
-    st, r = call(SV + 'webResource?verificationMethod=FILE', {'site': site})
+    st, r = call(SV + 'webResource?verificationMethod=' + meth, {'site': site})
     print('Vérification du site par le compte de service :', st, r if st != 200 else 'réussie, propriétaires : ' + ', '.join(r.get('owners', [])))
     if st != 200: return 1
     # propriété ajoutée à la liste Search Console du compte (sites.add) : sans elle, la propriété vérifiée n'y apparaît pas
     tok2 = gsc_token(key, 'https://www.googleapis.com/auth/webmasters')
-    url = 'https://www.googleapis.com/webmasters/v3/sites/' + urllib.parse.quote(site['identifier'], safe='')
+    url = 'https://www.googleapis.com/webmasters/v3/sites/' + urllib.parse.quote('sc-domain:jamhit.fr' if dns else site['identifier'], safe='')
     req = urllib.request.Request(url, data=b'', method='PUT', headers={'Authorization': 'Bearer ' + tok2, 'User-Agent': UA})
     try:
         with urllib.request.urlopen(req, timeout=60) as r2: print('Search Console : propriété ajoutée au compte :', r2.status)
@@ -214,7 +217,7 @@ def run_classer(extra):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else 'tout'
-    if mode in ('verif-token', 'verif'): return run_verif(mode)
+    if mode in ('verif-token', 'verif', 'verif-dns-token', 'verif-dns'): return run_verif(mode)
     if not L.TOKEN: print('JAMHIT_TOKEN absent : rien envoyé.'); return 1
     sug = []
     if mode in ('gsc', 'tout'): run_gsc()

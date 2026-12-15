@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "tout (Search Console + suggestions si plus d'un mois + classement), gsc, suggest (forcer), classer, verif-token, verif"
+        description: "tout (Search Console + suggestions si plus d'un mois + classement), gsc, suggest (forcer), classer, verif-token, verif, verif-dns-token, verif-dns"
         default: 'tout'
 permissions:
   contents: read
