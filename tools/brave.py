@@ -91,3 +91,34 @@ def search(q, count=20):
             if '402' in msg: raise Stop(f'crédit Brave épuisé ({msg[:80]})')
             if t == 2: raise
             print(f'  Brave : {msg[:100]}, nouvel essai', flush=True); time.sleep(5 * (t + 1))
+
+NEWS_URL = os.environ.get('BRAVE_NEWS_URL', 'https://api.search.brave.com/res/v1/news/search')
+_news_ok = [True]
+def news(q, count=20):
+    """Actualités de la semaine (agent des actualités, 16/12/2026) → [{url, title, description, source, date}] ; si l'offre
+    Brave ne comprend pas la recherche d'actualités, recherche web limitée à la semaine (même plafond du jour)."""
+    if not KEY: raise Stop('BRAVE_API_KEY absente')
+    params = {'q': q, 'count': min(20, count), 'country': 'FR', 'search_lang': 'fr', 'freshness': 'pw'}
+    for t in range(3):
+        url = (NEWS_URL if _news_ok[0] else URL) + '?' + urllib.parse.urlencode(params)
+        budget().take('brave')
+        with _qlock:
+            wait = 1 / QPS - (time.time() - _last[0])
+            if wait > 0: time.sleep(wait)
+            _last[0] = time.time()
+        try:
+            raw, _, _, _ = L.http(url, None, 30, {'Accept': 'application/json', 'X-Subscription-Token': KEY})
+            j = json.loads(raw)
+            res = j.get('results') if _news_ok[0] else (j.get('web') or {}).get('results')
+            return [{'url': r.get('url', ''), 'title': r.get('title', ''), 'description': r.get('description', ''),
+                     'source': ((r.get('meta_url') or {}).get('hostname') or '').removeprefix('www.'), 'date': str(r.get('page_age') or '')[:10]}
+                    for r in (res or []) if str(r.get('url', '')).startswith('http')]
+        except Exception as e:
+            msg = str(e)
+            if '402' in msg: raise Stop(f'crédit Brave épuisé ({msg[:80]})')
+            if _news_ok[0] and any(c in msg for c in ('401', '403', '404', '422')):
+                print(f'  Brave : recherche d\'actualités indisponible ({msg[:60]}), recherche web de la semaine à la place', flush=True); _news_ok[0] = False; continue
+            if '401' in msg or '403' in msg: raise Stop(f'clé Brave refusée ({msg[:80]})')
+            if t == 2: raise
+            time.sleep(5 * (t + 1))
+    return []

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "tout, fichiers, festivals, festivals-sonde, pros, pros-sonde, pros-coords (site et téléphone des professionnels), bilan, youtube, osm, repetition, studios, emails, artistes, reprises (groupes de reprises et tribute bands à prospecter), photos, photos-reprise (fiches sans photo cherchées de nouveau), panoramax (photos de rue des lieux) ou liens (repérage de liens entrants)"
+        description: "tout, fichiers, festivals, festivals-sonde, pros, pros-sonde, pros-coords (site et téléphone des professionnels), bilan, youtube, osm, repetition, studios, emails, artistes, reprises (groupes de reprises et tribute bands à prospecter), photos, photos-reprise (fiches sans photo cherchées de nouveau), panoramax (photos de rue des lieux) liens (repérage de liens entrants), actus (brèves des actualités musicales) ou actus-sonde (état des flux, sans IA)"
         default: tout
       depts:
         description: "Départements à recollecter (ex. 44,85) ; vide = les plus anciens"
@@ -67,6 +67,10 @@ jobs:
           # groupes de reprises et tribute bands à prospecter (Brave + lecture des sites + Gemini lite), 100 fiches visées
           case "$MODE" in tout) python3 tools/reprises.py --minutes 20 || echo "::warning::recherche des groupes de reprises interrompue";;
             reprises) python3 tools/reprises.py --minutes "$MINUTES" || echo "::warning::recherche des groupes de reprises interrompue";; esac
+          # actualités musicales (brèves de la page /actualites/ et de la lettre de JamHit) : flux publics + Brave + Gemini lite
+          case "$MODE" in tout) python3 tools/actus.py --minutes 12 || echo "::warning::agent des actualités interrompu";;
+            actus) python3 tools/actus.py --minutes "$MINUTES" || echo "::warning::agent des actualités interrompu";;
+            actus-sonde) python3 tools/actus.py --sonde || echo "::warning::sonde des actualités en échec";; esac
           case "$MODE" in tout|festivals) python3 tools/festivals.py || echo "::warning::import des festivals en échec";;
             festivals-sonde) python3 tools/festivals.py sonde || true;; esac
           case "$MODE" in tout|osm) python3 tools/lieux.py osm --minutes 100 ${DEPTS:+--depts "$DEPTS"} || echo "::warning::collecte OpenStreetMap interrompue (reprise au prochain passage)";; esac
