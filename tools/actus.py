@@ -27,6 +27,8 @@ import studios as S
 API = os.environ.get('JAMHIT_NL_API', '') or re.sub(r'venues\.php$', 'newsletter.php', L.API)
 MAX_NEW = 24          # brèves étudiées par passage (une lettre tous les 15 jours : largement assez)
 MIN_SCORE = 6
+MIN_MATERIEL = 8     # matériel : seulement l'indispensable pour la scène (pas les lancements de produits)
+PER_SOURCE = 4       # pistes étudiées par source et par passage (une source abondante ne remplit pas tout)
 SOURCES = [   # flux publics ; un flux injoignable est simplement ignoré (voir --sonde)
     ('Centre national de la musique', 'https://cnm.fr/feed/'),
     ('Ministère de la Culture', 'https://www.culture.gouv.fr/rss'),
@@ -112,7 +114,7 @@ Texte de la page : {text or '(illisible)'}
 Réponds UNIQUEMENT par un objet JSON :
 {{"garder": true|false, "raison": "…", "titre": "…", "texte": "…", "theme": "…", "segments": ["…"], "interet": 0-10, "date": "AAAA-MM-JJ" ou "", "lien": "…"}}
 Règles :
-- garder = true seulement pour une information récente (moins d'un mois), vérifiable dans le texte, concrète et utile en France à des musiciens, des groupes, des salles de concert, des studios de répétition ou des festivals : tremplin ou appel à candidatures (avec date limite si le texte la donne), aide ou financement, changement de règles (droits, intermittence, cachets, son), ouverture ou fermeture d'un lieu, festival qui annonce sa programmation ou cherche des groupes, matériel ou technique utile. Refuse : publicité, promotion d'un artiste, chronique d'album, fait divers, politique, page sans date, contenu hors de France, information douteuse.
+- garder = true seulement pour une information récente (moins d'un mois), vérifiable dans le texte, concrète et utile en France à des musiciens, des groupes, des salles de concert, des studios de répétition ou des festivals : tremplin ou appel à candidatures (avec date limite si le texte la donne), aide ou financement, changement de règles (droits, intermittence, cachets, son), ouverture ou fermeture d'un lieu, festival qui annonce sa programmation ou cherche des groupes, matériel ou technique utile. Refuse : publicité, annonce de lancement ou test d'un produit (plug-in, logiciel, instrument virtuel, synthé, effet de studio : refuse toujours ; sonorisation, retours ou protection auditive pour la scène : seulement si c'est une information pratique utile, pas une promotion), promotion d'un artiste, chronique d'album, fait divers, politique, page sans date, contenu hors de France, information douteuse.
 - titre : 80 caractères au plus, informatif, sans point final.
 - texte : 90 à 150 mots, ÉCRIT AVEC TES MOTS (aucune phrase recopiée, aucune citation entre guillemets), au présent, ton neutre ; dis qui est concerné, quoi, quand (dates et conditions seulement si le texte les donne, sinon renvoie à la source), et ce qu'il faut faire. N'invente rien. Pas de lien ni d'adresse dans le texte.
 - theme : un de {THEMES}.
@@ -120,6 +122,14 @@ Règles :
 - interet : 0 à 10 (10 = indispensable pour ces publics).
 - lien : la page de JamHit la plus utile pour aller plus loin, choisie dans cette liste (sinon "") :
 {links}"""
+
+def tkey(t):
+    """Titre réduit à ses mots marquants (repérer la même information publiée deux fois)."""
+    w = [x for x in re.findall(r"[a-zà-ÿ0-9]{3,}", t.lower()) if x not in ('les', 'des', 'pour', 'une', 'aux', 'dans', 'avec', 'sur', 'est', 'son', 'ses')]
+    return set(w)
+def same(a, b):
+    a, b = tkey(a), tkey(b)
+    return bool(a and b) and len(a & b) / min(len(a), len(b)) >= 0.7
 
 def candidates(known, sonde=False):
     out, seen = [], set(known)
@@ -131,7 +141,7 @@ def candidates(known, sonde=False):
             print(f'  flux {name} injoignable ({str(e)[:90]})', flush=True); continue
         for it in items:
             k = nid(it['url'])
-            if k in seen or BAD.search(host(it['url'])): continue
+            if k in seen or BAD.search(host(it['url'])) or any(same(it['title'], o['title']) for o in out): continue
             seen.add(k); out.append(it)
     day = int(time.strftime('%j'))
     qs = [QUERIES[(day * 5 + i) % len(QUERIES)] for i in range(5)] if not sonde else QUERIES[:2]
@@ -158,15 +168,17 @@ def main():
     if sonde:
         for c in cands[:15]: print(f"  - {c.get('date', '')} {c['source']} · {c['title'][:90]}", flush=True)
         return
-    keep, studied = [], 0
+    keep, studied, per = [], 0, {}
     for c in cands:
         if studied >= MAX_NEW or time.time() > end: break
+        if per.get(c.get('source'), 0) >= PER_SOURCE or any(same(c['title'], k['title']) for k in keep): continue
+        per[c.get('source')] = per.get(c.get('source'), 0) + 1
         studied += 1
         try:
             r = S.json_in(S.gemini(prompt(c, page_text(c['url'])), lite=True))
         except B.Stop as e: print(f'  arrêt : {e}', flush=True); break
         except Exception as e: print(f'  Gemini : {str(e)[:100]}', flush=True); continue
-        if not isinstance(r, dict) or not r.get('garder') or int(r.get('interet') or 0) < MIN_SCORE:
+        if not isinstance(r, dict) or not r.get('garder') or int(r.get('interet') or 0) < (MIN_MATERIEL if r.get('theme') == 'materiel' else MIN_SCORE):
             print(f"  écartée : {c['title'][:70]} ({(r or {}).get('raison', 'réponse illisible') if isinstance(r, dict) else 'réponse illisible'})"[:160], flush=True); continue
         keep.append({'url': c['url'], 'source': c.get('source') or host(c['url']), 'title': str(r.get('titre') or '')[:120], 'body': str(r.get('texte') or ''),
                      'theme': r.get('theme'), 'segs': [s for s in (r.get('segments') or []) if s in SEGS], 'score': int(r.get('interet') or 0),
