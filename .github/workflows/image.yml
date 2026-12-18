@@ -1,0 +1,38 @@
+name: Image IA
+# Illustration du site fabriquée par le modèle d'images de Gemini (lancée à la main)
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: Consigne
+        required: true
+      ratio:
+        description: Format (3:2, 16:9, 1:1, 4:3…)
+        default: '3:2'
+      count:
+        description: Nombre d'images
+        default: '2'
+      model:
+        description: Modèle (facultatif)
+        default: ''
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - name: Fabriquer l'image
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PROMPT: ${{ inputs.prompt }}
+          RATIO: ${{ inputs.ratio }}
+          COUNT: ${{ inputs.count }}
+          MODEL: ${{ inputs.model }}
+        run: python3 tools/image.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
+        with:
+          name: images
+          path: out/
+          retention-days: 3
