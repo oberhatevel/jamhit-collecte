@@ -32,7 +32,7 @@ def models():
         n = m.get('name', '').replace('models/', '')
         if n.startswith('gemini') and 'image' in n and 'generateContent' in m.get('supportedGenerationMethods', []):
             g.append(n)
-    g.sort(key=lambda n: ('preview' in n, 'lite' in n, n))
+    g.sort(key=lambda n: ('preview' in n, 'lite' in n, '2.5' in n, 'pro' not in n, n))
     return g
 
 

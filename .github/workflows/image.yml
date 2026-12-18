@@ -16,7 +16,7 @@ on:
         description: Modèle (facultatif)
         default: ''
 permissions:
-  contents: read
+  contents: write
 jobs:
   image:
     runs-on: ubuntu-latest
@@ -31,8 +31,7 @@ jobs:
           COUNT: ${{ inputs.count }}
           MODEL: ${{ inputs.model }}
         run: python3 tools/image.py
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
-        with:
-          name: images
-          path: out/
-          retention-days: 3
+      - name: Ranger les images sur une branche à part (récupérées puis supprimées)
+        run: |
+          git config user.name "jamhit-image" && git config user.email "actions@users.noreply.github.com"
+          git checkout --orphan "image-${{ github.run_id }}" && git rm -rq --cached . && git add -f out/ && git commit -qm "Images ${{ github.run_id }}" && git push -q origin "image-${{ github.run_id }}"
