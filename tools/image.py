@@ -36,10 +36,50 @@ def models():
     return g
 
 
+def one(models_, prompt, ratio):
+    for m in models_:
+        body = {'contents': [{'role': 'user', 'parts': [{'text': prompt}]}],
+                'generationConfig': {'responseModalities': ['TEXT', 'IMAGE'], 'imageConfig': {'aspectRatio': ratio}}}
+        for _ in range(2):
+            code, res = call('POST', f'/models/{m}:generateContent', body)
+            if code == 200:
+                for c in res.get('candidates', []):
+                    for p in (c.get('content') or {}).get('parts', []):
+                        d = p.get('inlineData') or p.get('inline_data')
+                        if d and d.get('data'):
+                            return m, base64.b64decode(d['data'])
+            else:
+                print(m, 'HTTP', code, (res.get('error') or {}).get('message', '')[:200])
+                if code in (400, 403, 404):
+                    break
+    return None, None
+
+
+def batch(items, ratio):
+    os.makedirs('out', exist_ok=True)
+    ms = models(); want = os.environ.get('MODEL', '')
+    if want:
+        ms = [want] + [m for m in ms if m != want]
+    ok = 0
+    for it in items:
+        m, data = one(ms, it['prompt'], it.get('ratio', ratio))
+        if data:
+            ok += 1
+            with open(f"out/{it['name']}.jpg", 'wb') as f:
+                f.write(data)
+            print('Image', it['name'], 'faite par', m)
+        else:
+            print('Image', it['name'], ': échec')
+    if not ok:
+        sys.exit('Aucune image fabriquée')
+
+
 def main():
     if not KEY:
         sys.exit('GEMINI_API_KEY absente')
     prompt, ratio, n = os.environ.get('PROMPT', ''), os.environ.get('RATIO', '3:2'), int(os.environ.get('COUNT', '2') or 2)
+    if prompt.lstrip().startswith('['):   # plusieurs images : [{"name": "x", "prompt": "…", "ratio": "3:2"}, …]
+        return batch(json.loads(prompt), ratio)
     if not prompt:
         sys.exit('Consigne vide')
     os.makedirs('out', exist_ok=True)
