@@ -4,7 +4,8 @@
   python3 tools/seo.py gsc       Search Console : requêtes × pages des 28 derniers jours (chaque semaine)
   python3 tools/seo.py suggest   suggestions de Google sur ~60 expressions de départ (une fois par mois)
   python3 tools/seo.py classer   classement par Gemini « lite » des requêtes nouvelles (intention, proximité avec JamHit)
-  python3 tools/seo.py tout      les trois (suggestions seulement si la dernière date de plus de 25 jours)
+  python3 tools/seo.py index     état d'indexation de chaque page des plans du site (inspection d'URL, lundi et jeudi)
+  python3 tools/seo.py tout      les quatre (suggestions seulement si la dernière date de plus de 25 jours)
 
 Search Console : compte de service Google Cloud (secret GSC_KEY = fichier JSON de la clé, ajouté comme utilisateur
 « restreint » de la propriété), propriété GSC_SITE (défaut « sc-domain:jamhit.fr », puis « https://jamhit.fr/ »).
@@ -144,6 +145,76 @@ def run_gsc():
     return True
 
 
+# ---------- Indexation : inspection d'URL de chaque page des plans du site (21/12/2026) ----------
+# API URL Inspection de Search Console (2 000 pages par jour et par propriété, 600 par minute) : état d'indexation,
+# raison (« Détectée, actuellement non indexée »…), dernière visite de Google, adresse canonique retenue. Ordre : pages
+# jamais relevées, puis non indexées relevées il y a plus de 3 jours, puis indexées depuis plus de 25 jours.
+IDX_MAX = int(os.environ.get('IDX_MAX', '600'))
+SITEMAPS = ['https://jamhit.fr/sitemap.xml', 'https://jamhit.fr/sitemap-lieux.xml']
+
+def sitemap_urls():
+    out = []
+    for sm in SITEMAPS:
+        try:
+            req = urllib.request.Request(sm, headers={'User-Agent': UA})
+            with urllib.request.urlopen(req, timeout=60) as r: xml = r.read().decode('utf-8', 'replace')
+            out += [u.strip() for u in __import__('re').findall(r'<loc>([^<]+)</loc>', xml)]
+        except Exception as e: print(f'Plan du site {sm} illisible : {str(e)[:120]}')
+    seen = set(); return [u for u in out if u.startswith('https://jamhit.fr/') and not (u in seen or seen.add(u))]
+
+def inspect(tok, site, url):
+    body = {'inspectionUrl': url, 'siteUrl': site, 'languageCode': 'fr-FR'}
+    req = urllib.request.Request('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', data=json.dumps(body).encode(),
+        headers={'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json', 'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        x = json.loads(r.read()).get('inspectionResult', {}).get('indexStatusResult', {})
+    return {'url': url, 'verdict': x.get('verdict', ''), 'state': x.get('coverageState', ''), 'crawl': x.get('lastCrawlTime', ''),
+        'fetch': x.get('pageFetchState', ''), 'robots': x.get('robotsTxtState', ''), 'canon': x.get('googleCanonical', '')}
+
+def run_index():
+    raw = os.environ.get('GSC_KEY', '').strip()
+    if not raw: print('Indexation : secret GSC_KEY absent : relevé ignoré.'); return False
+    try: key = json.loads(raw)
+    except ValueError: print('Indexation : GSC_KEY illisible.'); return False
+    urls = sitemap_urls()
+    if not urls: print('Indexation : aucune adresse dans les plans du site.'); return False
+    known = server('idx-known').get('items', {}); now = time.time() * 1000
+    def prio(u):
+        v = known.get(u)
+        if not v: return (0, 0)
+        verdict, at = v[0], v[1]
+        if verdict != 'PASS' and now - at > 3 * 86400000: return (1, at)
+        if verdict == 'PASS' and now - at > 25 * 86400000: return (2, at)
+        return (9, at)
+    todo = [u for u in sorted(urls, key=prio) if prio(u)[0] < 9][:IDX_MAX]
+    if not todo:
+        server('idx-import', {'items': [], 'all': urls}); print(f'Indexation : {len(urls)} pages, toutes relevées récemment.'); return True
+    tok = gsc_token(key); t0 = time.time()
+    sites = [os.environ['GSC_SITE']] if os.environ.get('GSC_SITE') else ['sc-domain:jamhit.fr', 'https://jamhit.fr/']
+    site = ''; first = None
+    for s in sites:
+        try: first = inspect(tok, s, todo[0]); site = s; break
+        except urllib.error.HTTPError as e: print(f'Indexation : {s} : HTTP {e.code} {e.read().decode("utf-8", "replace")[:160]}')
+    if not site: print('Indexation : inspection refusée sur toutes les propriétés.'); return False
+    items, errs = [first], 0
+    for u in todo[1:]:
+        if time.time() - t0 > 3300: tok = gsc_token(key); t0 = time.time()
+        try: items.append(inspect(tok, site, u))
+        except urllib.error.HTTPError as e:
+            errs += 1; msg = e.read().decode('utf-8', 'replace')[:160]
+            if e.code == 429 or 'quota' in msg.lower(): print('Indexation : quota du jour atteint, suite au prochain passage.'); break
+            if errs > 20: print('Indexation : trop d\'erreurs, arrêt :', e.code, msg); break
+        except Exception as e:
+            errs += 1
+            if errs > 20: print('Indexation : trop d\'erreurs, arrêt :', str(e)[:120]); break
+        time.sleep(0.15)
+        if len(items) >= 200: server('idx-import', {'items': items}); items.clear()
+    server('idx-import', {'items': items, 'all': urls})
+    st = server('idx-known').get('items', {}); ok = sum(1 for v in st.values() if v[0] == 'PASS')
+    print(f'Indexation ({site}) : {len(todo)} page(s) inspectée(s), {errs} erreur(s) ; {ok} / {len(urls)} pages des plans du site indexées.')
+    return True
+
+
 # ---------- Suggestions de Google ----------
 def suggest(q):
     url = 'https://suggestqueries.google.com/complete/search?client=firefox&hl=fr&gl=fr&q=' + urllib.parse.quote(q)
@@ -221,6 +292,7 @@ def main():
     if not L.TOKEN: print('JAMHIT_TOKEN absent : rien envoyé.'); return 1
     sug = []
     if mode in ('gsc', 'tout'): run_gsc()
+    if mode in ('index', 'tout'): run_index()
     if mode in ('suggest', 'tout'): sug = run_suggest(force=(mode == 'suggest'))
     if mode in ('classer', 'tout', 'suggest'): run_classer(sug)
     stats = server('stats')

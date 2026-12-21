@@ -7,10 +7,11 @@ name: Pilote SEO
 on:
   schedule:
     - cron: '17 6 * * 1'
+    - cron: '17 6 * * 4'   # jeudi : indexation seulement en pratique (le reste ne refait que ce qui a changé)
   workflow_dispatch:
     inputs:
       mode:
-        description: "tout (Search Console + suggestions si plus d'un mois + classement), gsc, suggest (forcer), classer, verif-token, verif, verif-dns-token, verif-dns"
+        description: "tout (Search Console + indexation + suggestions si plus d'un mois + classement), gsc, index, suggest (forcer), classer, verif-token, verif, verif-dns-token, verif-dns"
         default: 'tout'
 permissions:
   contents: read
