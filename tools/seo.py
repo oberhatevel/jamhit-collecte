@@ -197,19 +197,26 @@ def run_index():
         try: first = inspect(tok, s, todo[0]); site = s; break
         except urllib.error.HTTPError as e: print(f'Indexation : {s} : HTTP {e.code} {e.read().decode("utf-8", "replace")[:160]}')
     if not site: print('Indexation : inspection refusée sur toutes les propriétés.'); return False
-    items, errs = [first], 0
-    for u in todo[1:]:
-        if time.time() - t0 > 3300: tok = gsc_token(key); t0 = time.time()
-        try: items.append(inspect(tok, site, u))
-        except urllib.error.HTTPError as e:
-            errs += 1; msg = e.read().decode('utf-8', 'replace')[:160]
-            if e.code == 429 or 'quota' in msg.lower(): print('Indexation : quota du jour atteint, suite au prochain passage.'); break
-            if errs > 20: print('Indexation : trop d\'erreurs, arrêt :', e.code, msg); break
-        except Exception as e:
-            errs += 1
-            if errs > 20: print('Indexation : trop d\'erreurs, arrêt :', str(e)[:120]); break
-        time.sleep(0.15)
-        if len(items) >= 200: server('idx-import', {'items': items}); items.clear()
+    # 8 pages à la fois (Google en accepte 600 par minute), 25 minutes au plus, envoi au serveur toutes les 100 pages
+    import concurrent.futures as cf
+    items, errs, stop = [first], [0], [False]
+    def one(u):
+        if stop[0] or time.time() - t0 > 1500: return None
+        for k in range(3):
+            try: return inspect(tok, site, u)
+            except urllib.error.HTTPError as e:
+                msg = e.read().decode('utf-8', 'replace')[:160]
+                if e.code == 429 or 'quota' in msg.lower(): stop[0] = True; print('Indexation : quota atteint, suite au prochain passage.', flush=True); return None
+                if e.code >= 500 and k < 2: time.sleep(3); continue
+                errs[0] += 1; return None
+            except Exception:
+                if k < 2: time.sleep(3); continue
+                errs[0] += 1; return None
+    with cf.ThreadPoolExecutor(8) as ex:
+        for k, r in enumerate(ex.map(one, todo[1:])):
+            if r: items.append(r)
+            if len(items) >= 100: server('idx-import', {'items': items}); items = []; print(f'  … {k + 2} / {len(todo)} pages inspectées', flush=True)
+    errs = errs[0]
     server('idx-import', {'items': items, 'all': urls})
     st = server('idx-known').get('items') or {}; st = st if isinstance(st, dict) else {}; ok = sum(1 for v in st.values() if v[0] == 'PASS')
     print(f'Indexation ({site}) : {len(todo)} page(s) inspectée(s), {errs} erreur(s) ; {ok} / {len(urls)} pages des plans du site indexées.')

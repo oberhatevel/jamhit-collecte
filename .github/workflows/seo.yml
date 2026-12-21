@@ -39,4 +39,4 @@ jobs:
           export JAMHIT_TOKEN=$(printf '%s' "$COLLECTE_TOKEN" | tr -d '[:space:]')
           if [ ${#JAMHIT_TOKEN} -lt 24 ]; then echo "::warning::Secret COLLECTE_TOKEN absent ou trop court."; exit 0; fi
           echo "::add-mask::$JAMHIT_TOKEN"
-          python3 tools/seo.py "$MODE"
+          python3 -u tools/seo.py "$MODE"
