@@ -178,7 +178,8 @@ def run_index():
     except ValueError: print('Indexation : GSC_KEY illisible.'); return False
     urls = sitemap_urls()
     if not urls: print('Indexation : aucune adresse dans les plans du site.'); return False
-    known = server('idx-known').get('items', {}); now = time.time() * 1000
+    known = server('idx-known').get('items') or {}; now = time.time() * 1000
+    if not isinstance(known, dict): known = {}
     def prio(u):
         v = known.get(u)
         if not v: return (0, 0)
@@ -210,7 +211,7 @@ def run_index():
         time.sleep(0.15)
         if len(items) >= 200: server('idx-import', {'items': items}); items.clear()
     server('idx-import', {'items': items, 'all': urls})
-    st = server('idx-known').get('items', {}); ok = sum(1 for v in st.values() if v[0] == 'PASS')
+    st = server('idx-known').get('items') or {}; st = st if isinstance(st, dict) else {}; ok = sum(1 for v in st.values() if v[0] == 'PASS')
     print(f'Indexation ({site}) : {len(todo)} page(s) inspectée(s), {errs} erreur(s) ; {ok} / {len(urls)} pages des plans du site indexées.')
     return True
 
