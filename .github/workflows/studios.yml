@@ -27,6 +27,9 @@ jobs:
         env:
           COLLECTE_TOKEN: ${{ secrets.COLLECTE_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+          CLAUDE_FAST_MODEL: ${{ vars.CLAUDE_FAST_MODEL }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
           # 12/12/2026 : recherche Brave (moins chère que la recherche Google intégrée à Gemini) et plafond du jour commun
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}

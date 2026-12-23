@@ -261,7 +261,7 @@ def queries(done):
 
 def run(minutes=30):
     if not B.KEY: print('::warning::BRAVE_API_KEY absente : agent des groupes de reprises arrêté.'); return
-    if not S.GEMINI_KEY: print('::warning::GEMINI_API_KEY absente : agent des groupes de reprises arrêté.'); return
+    if not (S.CLAUDE_KEY or S.GEMINI_KEY): print('::warning::ni ANTHROPIC_API_KEY ni GEMINI_API_KEY : agent des groupes de reprises arrêté.'); return
     global COMMUNES; COMMUNES = load_communes()
     from concurrent.futures import ThreadPoolExecutor
     end = time.time() + minutes * 60

@@ -265,7 +265,7 @@ def run(minutes=20):
     except S.B.Stop as e: print(f'Arrêt : {e}. Reprise au prochain passage ; {S.B.budget().report()}', flush=True)
 
 def _run(minutes=20):
-    if not S.GEMINI_KEY: print('::warning::GEMINI_API_KEY absente : agent des liens désactivé.'); return
+    if not (S.CLAUDE_KEY or S.GEMINI_KEY): print('::warning::ni ANTHROPIC_API_KEY ni GEMINI_API_KEY : agent des liens désactivé.'); return
     end = time.time() + minutes * 60
     run_queue(end)
     if not S.B.KEY: print('::warning::BRAVE_API_KEY absente : découverte de nouveaux sites arrêtée (pistes analysées).'); return

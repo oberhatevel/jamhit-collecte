@@ -27,6 +27,45 @@ MODEL = os.environ.get('GEMINI_MODEL', '').strip() or 'gemini-flash-latest'
 # 12/12/2026 (coûts) : extraction par un modèle « lite », jamais de recherche Google intégrée (remplacée par Brave Search, voir brave.py)
 LITE = os.environ.get('GEMINI_LITE_MODEL', '').strip() or 'gemini-flash-lite-latest'
 GEN = 'https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={k}'
+# 23/12/2026 : Claude (API d'Anthropic) d'abord, Gemini en secours (crédit épuisé, clé refusée, panne)
+CLAUDE_KEY = os.environ.get('ANTHROPIC_API_KEY', '').strip()
+CLAUDE_FAST = os.environ.get('CLAUDE_FAST_MODEL', '').strip() or 'claude-haiku-5-5'   # extraction (« lite »)
+CLAUDE_MODEL = os.environ.get('CLAUDE_MODEL', '').strip() or 'claude-sonnet-5-6'      # messages à relire
+CLAUDE_URL = os.environ.get('CLAUDE_ENDPOINT', '').strip() or 'https://api.anthropic.com/v1/messages'
+AI_KEY = CLAUDE_KEY or GEMINI_KEY   # au moins une IA disponible
+_claude_off = ''                    # raison de l'arrêt de Claude pour ce passage (crédit, clé) : Gemini seul ensuite
+
+class ClaudeDown(Exception):
+    pass
+
+def claude(prompt, lite=True, tries=3):
+    """Appel de Claude sans recherche web (texte). Crédit épuisé ou clé refusée : ClaudeDown (on passe à Gemini)."""
+    global _claude_off
+    model = CLAUDE_FAST if lite else CLAUDE_MODEL
+    body = {'model': model, 'max_tokens': 16000, 'output_config': {'effort': 'low'},
+            'messages': [{'role': 'user', 'content': prompt}]}
+    hdr = {'Content-Type': 'application/json', 'x-api-key': CLAUDE_KEY, 'anthropic-version': '2026-10-21'}
+    if not lite:   # refus des filtres de sécurité : le service relance lui-même sur un autre modèle
+        body['fallbacks'] = 'default'; hdr['anthropic-beta'] = 'server-side-fallback-2026-07-01'
+    for t in range(tries):
+        try:
+            raw, _, _, _ = L.http(CLAUDE_URL, json.dumps(body).encode(), 120, hdr)
+            j = json.loads(raw)
+            txt = ''.join(c.get('text', '') for c in j.get('content') or [] if c.get('type') == 'text')
+            if j.get('stop_reason') == 'refusal' or not txt.strip():
+                raise ClaudeDown(f"réponse vide ou refusée ({j.get('stop_reason')})")
+            return txt
+        except ClaudeDown:
+            raise
+        except Exception as e:
+            msg = str(e)
+            try: msg += ' ' + e.read().decode('utf-8', 'replace')[:300]   # corps de l'erreur HTTP (message d'Anthropic)
+            except Exception: pass
+            if re.search(r'credit|billing|40[123]\b', msg, re.I):
+                _claude_off = msg[:160]; raise ClaudeDown(msg[:160])
+            if t == tries - 1: raise ClaudeDown(msg[:160])
+            print(f'  Claude : {msg[:120]}, nouvel essai', flush=True); time.sleep(10 * (t + 1))
+
 
 # Préfectures et grandes villes (une recherche par ville ; l'état serveur « studios:done » évite de refaire les mêmes)
 VILLES = [v.replace('_', ' ') for v in ('Paris Marseille Lyon Toulouse Nice Nantes Montpellier Strasbourg Bordeaux Lille Rennes Reims Toulon Saint-Étienne Le_Havre Grenoble Dijon Angers '
@@ -43,8 +82,14 @@ VILLES = [v.replace('_', ' ') for v in ('Paris Marseille Lyon Toulouse Nice Nant
 def gemini(prompt, lite=True, tries=3):
     """Appel de Gemini SANS recherche web (réponse en texte), compté dans le plafond du jour (brave.Budget) ; modèle « lite »
     par défaut. Crédits épuisés (402) : B.Stop (l'agent s'arrête) ; quota ou serveur occupé : nouvel essai."""
-    if not GEMINI_KEY: raise B.Stop('GEMINI_API_KEY absente')
+    if not (CLAUDE_KEY or GEMINI_KEY): raise B.Stop('ni ANTHROPIC_API_KEY ni GEMINI_API_KEY')
     B.budget().take('ai')
+    if CLAUDE_KEY and not _claude_off:
+        try: return claude(prompt, lite)
+        except ClaudeDown as e:
+            if not GEMINI_KEY: raise B.Stop(f'Claude indisponible ({e})')
+            print(f'  Claude indisponible ({str(e)[:100]}) : Gemini en secours', flush=True)
+    if not GEMINI_KEY: raise B.Stop(f'Claude arrêté pour ce passage ({_claude_off[:100]})')
     body = {'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'temperature': 0.1}}
     model = LITE if lite else MODEL
     for t in range(tries):
@@ -209,7 +254,7 @@ def visit(c, site, host):
 
 def run(minutes=40, villes=None):
     if not B.KEY: print('::warning::BRAVE_API_KEY absente : agent des studios arrêté (ajoutez le secret dans jamhit-collecte).'); return
-    if not GEMINI_KEY: print('::warning::GEMINI_API_KEY absente : agent des studios désactivé.'); return
+    if not (CLAUDE_KEY or GEMINI_KEY): print('::warning::ni ANTHROPIC_API_KEY ni GEMINI_API_KEY : agent des studios désactivé.'); return
     from concurrent.futures import ThreadPoolExecutor
     end = time.time() + minutes * 60
     state = L.api('kv-get', extra='&key=studios:done') if villes is None else {}

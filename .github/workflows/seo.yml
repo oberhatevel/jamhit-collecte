@@ -28,6 +28,9 @@ jobs:
         env:
           COLLECTE_TOKEN: ${{ secrets.COLLECTE_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+          CLAUDE_FAST_MODEL: ${{ vars.CLAUDE_FAST_MODEL }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
           GEMINI_LITE_MODEL: ${{ vars.GEMINI_LITE_MODEL }}
           AI_DAY: ${{ vars.AI_DAY }}
