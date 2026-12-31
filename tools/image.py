@@ -89,9 +89,20 @@ def main():
     if want:
         ms = [want] + [m for m in ms if m != want]
     made = 0
+    # image de départ facultative (retouche) : adresse https publique, envoyée avec la consigne
+    parts = [{'text': prompt}]
+    src = os.environ.get('SOURCE', '').strip()
+    if src:
+        if not src.startswith('https://'):
+            sys.exit('Image de départ : adresse https attendue')
+        import urllib.request
+        raw = urllib.request.urlopen(urllib.request.Request(src, headers={'User-Agent': 'jamhit-image'}), timeout=60).read()
+        mime = 'image/webp' if raw[8:12] == b'WEBP' else 'image/png' if raw[:4] == b'\x89PNG' else 'image/jpeg'
+        parts = [{'inline_data': {'mime_type': mime, 'data': base64.b64encode(raw).decode()}}, {'text': prompt}]
+        print('Image de départ :', src, len(raw), 'octets')
     for m in ms:
         for k in range(n):
-            body = {'contents': [{'role': 'user', 'parts': [{'text': prompt}]}],
+            body = {'contents': [{'role': 'user', 'parts': parts}],
                     'generationConfig': {'responseModalities': ['TEXT', 'IMAGE'], 'imageConfig': {'aspectRatio': ratio}}}
             code, res = call('POST', f'/models/{m}:generateContent', body)
             if code == 400 and 'imageConfig' in json.dumps(res):

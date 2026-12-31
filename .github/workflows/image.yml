@@ -15,6 +15,9 @@ on:
       model:
         description: Modèle (facultatif)
         default: ''
+      source:
+        description: Image de départ à retoucher (adresse https, facultatif)
+        default: ''
 permissions:
   contents: write
 jobs:
@@ -30,6 +33,7 @@ jobs:
           RATIO: ${{ inputs.ratio }}
           COUNT: ${{ inputs.count }}
           MODEL: ${{ inputs.model }}
+          SOURCE: ${{ inputs.source }}
         run: python3 tools/image.py
       - name: Ranger les images sur une branche à part (récupérées puis supprimées)
         run: |
